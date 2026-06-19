@@ -1,0 +1,374 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:meta/meta.dart';
+
+import '../../utils/constants.dart';
+import '../../utils/score_engine.dart';
+import '../user_auth.dart';
+import '../user_data_schema.dart';
+
+part 'user_data_firebase_state.dart';
+
+class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
+  UserDataFirebaseCubit() : super(UserDataFirebaseInitial());
+
+  final data = FirebaseFirestore.instance.collection('users');
+
+  int healthScore = 0;
+  int totalTask = 0;
+  int streak = 0;
+  int prizeMoney = 0;
+  int xp = 0;
+  int currentStreak = 0;
+  int longestStreak = 0;
+  String? lastActiveDate;
+  _LastCompletion? _lastCompletion;
+
+  /// Task doc ids with a completion in flight — blocks a double-tap from
+  /// double-awarding before the first commit lands (the status guard only
+  /// closes the window once the write is visible).
+  final Set<String> _completing = {};
+  String taskName = '';
+  bool isTaskComplete = false;
+  dynamic time;
+  dynamic currentTime;
+
+  setTaskName(String value) {
+    taskName = value;
+    emit(UserDataFirebaseInitial());
+  }
+
+  setTaskComplete(bool value) {
+    isTaskComplete = value;
+    emit(UserDataFirebaseInitial());
+  }
+
+  setTime(dynamic value) {
+    time = value;
+    emit(UserDataFirebaseInitial());
+  }
+
+  setCurrentTime(dynamic value) {
+    currentTime = value;
+    emit(UserDataFirebaseInitial());
+  }
+
+  Future<bool> doesUserExist() async {
+    DocumentSnapshot snapshot = await data.doc(UserAuth().userEmail).get();
+    return snapshot.exists;
+  }
+
+  Future<bool> doesUserHealthProfileExist() async {
+    final snapshot = await data.doc(UserAuth().userEmail).get();
+    if (!snapshot.exists) return false;
+    final map = snapshot.data();
+    return map?['healthProfileCreated'] == true;
+  }
+
+  /// Generate 3 fresh Gemini recommended tasks whenever the user has no tasks
+  /// (and a health profile exists, since the prompt is derived from it). Never
+  /// calls Gemini while they still have tasks, and re-fires if they later clear
+  /// them all.
+  Future<bool> shouldGenerateRecommendedTasks() async {
+    final snapshot = await data.doc(UserAuth().userEmail).get();
+    if (!snapshot.exists) return false;
+    if (snapshot.data()?['healthProfileCreated'] != true) return false;
+    // Completed tasks are now retained as history, so "no tasks" means no
+    // ACTIVE tasks. Count client-side (a missing status reads as active, so
+    // legacy docs still count) — the per-user task collection is small.
+    final tasks =
+        await data.doc(UserAuth().userEmail).collection('totalTask').get();
+    final hasActive = tasks.docs
+        .any((d) => TaskRecord.fromMap(d.data()).status == TaskStatus.active);
+    return !hasActive;
+  }
+
+  Future init() async {
+    emit(UserDataFirebaseLoading());
+    if (await doesUserExist()) {
+      await getUserData();
+    } else {
+      await createUserData();
+    }
+    emit(_loadedState());
+  }
+
+  Future createUserData() async {
+    final userData = UserDataSchema(
+      email: UserAuth().userEmail,
+      healthScore: 0,
+      streak: 0,
+      prizeMoney: 0,
+      name: UserAuth().userName,
+      totalTask: 0,
+      healthProfileCreated: false,
+    );
+
+    final json = userData.toMap();
+    await data.doc(UserAuth().userEmail).set(json);
+  }
+
+  Future getUserData() async {
+    final snapshot = await data.doc(UserAuth().userEmail).get();
+    if (!snapshot.exists) return;
+    final map = snapshot.data();
+    // Normalize via the schema: clamps healthScore to 0-100, floors
+    // coins/xp/streaks at 0, and derives the new gamification fields from the
+    // legacy values for pre-migration docs.
+    final s = UserDataSchema.fromMap(map ?? const <String, dynamic>{});
+    // assessmentScore is the source of truth for the profile score (legacy
+    // healthScore is read only as a fallback for un-migrated docs).
+    healthScore = s.assessmentScore;
+    totalTask = s.totalTask;
+    prizeMoney = s.prizeMoney;
+    xp = s.xp;
+    currentStreak = s.currentStreak;
+    longestStreak = s.longestStreak;
+    lastActiveDate = s.lastActiveDate;
+    // The displayed streak is now the day-based currentStreak.
+    streak = s.currentStreak;
+
+    // Lazy, non-destructive migration: users created before the gamification
+    // fields existed get them initialized (derived from their legacy values) on
+    // first read. Gated on `assessmentScore`, so once written this is a no-op —
+    // steady-state reads never write.
+    final patch =
+        UserDataSchema.migrationPatch(map ?? const <String, dynamic>{});
+    if (patch.isNotEmpty) {
+      await data.doc(UserAuth().userEmail).set(patch, SetOptions(merge: true));
+    }
+  }
+
+  Future addUserTaskData(Map<String, dynamic> taskData, {int? dueAt}) async {
+    if (taskName.isEmpty) {
+      logger.e('Task Name is Empty');
+      return;
+    }
+    emit(UserDataFirebaseLoading());
+    final email = taskData['email'];
+    final totalTime = (taskData['taskTotalTime'] as num?)?.toDouble() ?? 0.0;
+    // Auto-id docs (no longer taskName-as-id): kills the '/'-in-doc-id problem,
+    // allows duplicate names, and enables completion history. The shared
+    // TaskRecord writes createdAt/dueAt/status; legacy taskStartTime is kept so
+    // the current list UI renders unchanged. [dueAt] is the user's chosen due
+    // date (defaults to now + taskTotalTime hours when not picked).
+    final record = TaskRecord.create(
+      taskName: taskName,
+      taskTotalTime: totalTime,
+      now: DateTime.now().millisecondsSinceEpoch,
+      dueAt: dueAt,
+    );
+    try {
+      // One atomic batch: create the task doc (auto id) and bump the counter
+      // together. FieldValue.increment removes the old read-modify-write race
+      // on totalTask.
+      final batch = FirebaseFirestore.instance.batch();
+      final taskDoc = data.doc(email).collection('totalTask').doc();
+      batch.set(taskDoc, {
+        ...record.toMap(),
+        'email': email,
+        'name': taskData['name'],
+      });
+      batch.update(data.doc(email), {'totalTask': FieldValue.increment(1)});
+      await batch.commit();
+      totalTask += 1;
+      emit(_loadedState());
+    } catch (e) {
+      logger.e('addUserTaskData failed: $e');
+      // The batch is atomic, so on failure nothing was written and totalTask
+      // was not bumped locally. Re-emit Loaded so the UI leaves the spinner.
+      emit(_loadedState());
+    }
+  }
+
+  /// Complete a task: mark it `completed` (NEVER delete — completion history is
+  /// kept) and award xp + coins and advance the day-based streak via
+  /// [ScoreEngine]. The home list passes the real Firestore [docId], which
+  /// resolves both new auto-id docs and legacy taskName-id docs.
+  Future completeTask(String docId) async {
+    // Re-entrancy guard: a rapid double-tap must not double-award. The get()
+    // and the batch commit are separate round-trips, so the status check alone
+    // can't catch a duplicate still in flight.
+    if (_completing.contains(docId)) return;
+    _completing.add(docId);
+    try {
+      final email = UserAuth().userEmail;
+      final taskDoc = data.doc(email).collection('totalTask').doc(docId);
+      final snapshot = await taskDoc.get();
+      if (!snapshot.exists) return;
+      final record = TaskRecord.fromMap(snapshot.data() ?? const {}, id: docId);
+      // Idempotency: only an active task can be completed. The list only shows
+      // active tasks, but guard against a double-tap or a stale doc so awards
+      // are never granted twice.
+      if (record.status != TaskStatus.active) return;
+
+      // Snapshot the pre-completion values so an Undo can restore them exactly.
+      final prevXp = xp;
+      final prevCoins = prizeMoney;
+      final prevCurrentStreak = currentStreak;
+      final prevLongestStreak = longestStreak;
+      final prevLastActiveDate = lastActiveDate;
+
+      emit(UserDataFirebaseLoading());
+
+      final now = DateTime.now();
+      final outcome = ScoreEngine.completion(
+        now: now,
+        dueAtMs: record.dueAt,
+        currentXp: xp,
+        currentStreak: currentStreak,
+        longestStreak: longestStreak,
+        lastActiveDate: lastActiveDate,
+      );
+
+      try {
+        // One atomic batch: the status flip and the xp/coins/streak award commit
+        // together, so a partial failure can never mark a task completed without
+        // awarding it (which the idempotency guard would then block from retry).
+        // Coins/xp only grow → FieldValue.increment avoids the read-modify-write
+        // counter race; streak values are computed, so written directly.
+        // healthScore is intentionally untouched — it's a profile-only assessment.
+        // dueAt is persisted so a legacy doc that never stored one is correct for
+        // history.
+        final batch = FirebaseFirestore.instance.batch();
+        batch.update(taskDoc, {
+          'status': TaskStatus.completed.value,
+          'completedAt': now.millisecondsSinceEpoch,
+          'onTime': outcome.onTime,
+          'dueAt': record.dueAt,
+        });
+        batch.update(data.doc(email), {
+          'xp': FieldValue.increment(outcome.xpAward),
+          'prizeMoney': FieldValue.increment(outcome.coinsAward),
+          'currentStreak': outcome.newStreak,
+          'longestStreak': outcome.newLongestStreak,
+          'lastActiveDate': outcome.lastActiveDate,
+        });
+        await batch.commit();
+      } catch (e) {
+        logger.e('completeTask failed: $e');
+        // The batch is atomic, so on failure nothing was written and the
+        // in-memory state is still pre-completion. Re-emit Loaded so the UI
+        // leaves the spinner instead of hanging on it.
+        emit(_loadedState());
+        return;
+      }
+
+      // Commit succeeded → sync the in-memory state for the emit.
+      xp = outcome.newXp;
+      prizeMoney += outcome.coinsAward;
+      currentStreak = outcome.newStreak;
+      longestStreak = outcome.newLongestStreak;
+      lastActiveDate = outcome.lastActiveDate;
+      streak = outcome.newStreak;
+
+      // Remember this completion so the Undo snackbar can reverse it exactly.
+      _lastCompletion = _LastCompletion(
+        docId: docId,
+        xpAward: outcome.xpAward,
+        coinsAward: outcome.coinsAward,
+        prevXp: prevXp,
+        prevCoins: prevCoins,
+        prevCurrentStreak: prevCurrentStreak,
+        prevLongestStreak: prevLongestStreak,
+        prevLastActiveDate: prevLastActiveDate,
+      );
+
+      emit(_loadedState(
+        justCompleted: true,
+        leveledUpTo: outcome.leveledUp ? outcome.newLevel : null,
+      ));
+    } finally {
+      _completing.remove(docId);
+    }
+  }
+
+  /// Reverse the most recent completion (the Undo snackbar action): flip the
+  /// task back to active and restore the exact pre-completion user totals. A
+  /// no-op once the snapshot is consumed or another completion has replaced it.
+  Future undoCompleteTask() async {
+    final last = _lastCompletion;
+    if (last == null) return;
+    _lastCompletion = null;
+
+    final email = UserAuth().userEmail;
+    final taskDoc = data.doc(email).collection('totalTask').doc(last.docId);
+    emit(UserDataFirebaseLoading());
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(taskDoc, {
+        'status': TaskStatus.active.value,
+        'completedAt': FieldValue.delete(),
+        'onTime': FieldValue.delete(),
+      });
+      // Decrement the counters back and restore the exact prior streak state.
+      batch.update(data.doc(email), {
+        'xp': FieldValue.increment(-last.xpAward),
+        'prizeMoney': FieldValue.increment(-last.coinsAward),
+        'currentStreak': last.prevCurrentStreak,
+        'longestStreak': last.prevLongestStreak,
+        'lastActiveDate': last.prevLastActiveDate,
+      });
+      await batch.commit();
+    } catch (e) {
+      logger.e('undoCompleteTask failed: $e');
+      emit(_loadedState());
+      return;
+    }
+
+    xp = last.prevXp;
+    prizeMoney = last.prevCoins;
+    currentStreak = last.prevCurrentStreak;
+    longestStreak = last.prevLongestStreak;
+    lastActiveDate = last.prevLastActiveDate;
+    streak = last.prevCurrentStreak;
+
+    emit(_loadedState());
+  }
+
+  /// The current in-memory snapshot as a Loaded state. Centralizes the emit so
+  /// the success and error paths can't drift. [justCompleted]/[leveledUpTo] are
+  /// transient signals for the home-screen listeners (Undo / level-up).
+  UserDataFirebaseLoaded _loadedState({
+    bool justCompleted = false,
+    int? leveledUpTo,
+  }) =>
+      UserDataFirebaseLoaded(
+        healthScore: healthScore,
+        totalTask: totalTask,
+        streak: streak,
+        longestStreak: longestStreak,
+        prizeMoney: prizeMoney,
+        xp: xp,
+        taskName: taskName,
+        isTaskComplete: isTaskComplete,
+        time: time,
+        currentTime: currentTime,
+        justCompleted: justCompleted,
+        leveledUpTo: leveledUpTo,
+      );
+}
+
+/// A snapshot of the pre-completion user totals + the awards granted, kept so
+/// the last completion can be reversed by [UserDataFirebaseCubit.undoCompleteTask].
+class _LastCompletion {
+  final String docId;
+  final int xpAward;
+  final int coinsAward;
+  final int prevXp;
+  final int prevCoins;
+  final int prevCurrentStreak;
+  final int prevLongestStreak;
+  final String? prevLastActiveDate;
+
+  const _LastCompletion({
+    required this.docId,
+    required this.xpAward,
+    required this.coinsAward,
+    required this.prevXp,
+    required this.prevCoins,
+    required this.prevCurrentStreak,
+    required this.prevLongestStreak,
+    required this.prevLastActiveDate,
+  });
+}
