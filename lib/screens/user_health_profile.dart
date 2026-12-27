@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/utils/health_score.dart';
+import 'package:embelia/utils/heart_score.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -50,18 +51,22 @@ class UserHealthProfile extends StatelessWidget {
 class Question {
   const Question.number(this.id, this.text, this.min, this.max, this.unit,
       {required this.start, this.step = 1, this.hint})
-      : options = const [];
-  const Question.choice(this.id, this.text, this.options)
+      : options = const [],
+        many = false;
+  const Question.choice(this.id, this.text, this.options,
+      {this.many = false, this.hint})
       : min = 0,
         max = 0,
         start = 0,
         step = 1,
-        hint = null,
         unit = '';
 
   final String id;
   final String text;
   final List<String> options;
+
+  /// Any number of [options] can be picked, including none.
+  final bool many;
   final double min;
   final double max;
 
@@ -92,26 +97,16 @@ final questions = [
   Question.choice('Smoking Habits', 'Do you smoke or vape?',
       HealthScore.smoking.keys.toList()),
   const Question.choice('Gender', 'Select your gender', ['Male', 'Female']),
-  const Question.choice('Medical Conditions',
-      'Do you have any medical conditions?', ['No', 'Yes']),
   const Question.choice(
-      'Allergies', 'Do you have any allergies?', ['No', 'Yes']),
+      HeartScore.conditionsField,
+      'Has a doctor told you that you have any of these?',
+      HeartScore.conditions,
+      many: true,
+      hint: 'Pick all that apply.'),
   const Question.choice('Diet', 'What is your dietary preference?',
       ['Balanced', 'Vegetarian', 'Vegan', 'Non Vegetarian', 'Paleo', 'Keto']),
   const Question.choice('Alcohol Consumption', 'How much alcohol do you drink?',
       ['Low', 'Moderate', 'High', 'Non-Drinker']),
-  const Question.choice('Recreational Drug Use',
-      'Do you use recreational drugs?', ['No', 'Yes', 'Recreational']),
-  const Question.choice('Stress Management', 'How well do you manage stress?',
-      ['Poor', 'Good', 'Moderate', 'Excellent']),
-  const Question.choice(
-      'Mental Health History',
-      'Do you have a history of mental health issues?',
-      ['Stable', 'History', 'Depression', 'Anxiety']),
-  const Question.choice(
-      'Family History',
-      'Is there a family history of genetic conditions?',
-      ['No', 'Yes', 'Genetic Conditions']),
 ];
 
 class HealthQuestionnaire extends StatefulWidget {
@@ -163,7 +158,22 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
     _moving = false;
   }
 
-  Future<void> _answer(Question q, String value) async {
+  void _toggle(Question q, String option) {
+    if (_moving || _saving) return;
+    HapticFeedback.selectionClick();
+    final picked = _picked(q);
+    setState(() => _answers[q.id] = [
+          for (final o in q.options)
+            if (picked.contains(o) != (o == option)) o
+        ]);
+  }
+
+  List<Object?> _picked(Question q) {
+    final a = _answers[q.id];
+    return a is List ? a : const [];
+  }
+
+  Future<void> _answer(Question q, Object value) async {
     if (_moving || _saving) return;
     HapticFeedback.selectionClick();
     setState(() {
@@ -268,7 +278,8 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                         style: const TextStyle(
                             color: Bloom.error, fontWeight: FontWeight.w600))
                     : const Text(
-                        'Your answers shape your score, tasks and assistant.',
+                        "Google's Gemini AI reads these answers to write your "
+                        'tasks and chat replies.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 14, color: Bloom.muted)),
               ),
@@ -304,18 +315,28 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: _option(q, o),
                   ),
+              if (q.many) ...[
+                const SizedBox(height: 14),
+                PressScale(
+                  child: FilledButton(
+                    onPressed: () => _answer(q, _picked(q)),
+                    child: Text(_picked(q).isEmpty ? 'None of these' : 'Next'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       );
 
   Widget _option(Question q, String option) {
-    final selected = _answers[q.id] == option;
+    final selected =
+        q.many ? _picked(q).contains(option) : _answers[q.id] == option;
     return Semantics(
       selected: selected,
       child: PressScale(
         child: FilledButton(
-          onPressed: () => _answer(q, option),
+          onPressed: () => q.many ? _toggle(q, option) : _answer(q, option),
           style: FilledButton.styleFrom(
             backgroundColor: selected ? Bloom.ink : Bloom.mist,
             foregroundColor: selected ? Colors.white : Bloom.ink,

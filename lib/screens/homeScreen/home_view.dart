@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../../authentication/cubit/user_data_firebase_cubit.dart';
 import '../../ui/bloom.dart';
+import '../../utils/check_ins.dart';
 import '../../utils/score_engine.dart';
+import 'check_in_card.dart';
 
 typedef Recommendation = ({String name, double hours});
 
@@ -21,7 +23,9 @@ class HomeView extends StatefulWidget {
       required this.onAddRecommended,
       required this.onAddTask,
       required this.onProfile,
-      required this.onScore});
+      required this.onScore,
+      required this.onCheckIn,
+      this.onRemind});
 
   final String name;
   final UserDataFirebaseLoaded? data;
@@ -36,6 +40,10 @@ class HomeView extends StatefulWidget {
 
   /// Explains the score, or asks the questions it needs.
   final VoidCallback onScore;
+  final Future<void> Function(CheckIn) onCheckIn;
+
+  /// Turns on the morning reminder. Null when it is on already.
+  final VoidCallback? onRemind;
 
   @override
   State<HomeView> createState() => _HomeViewState();
@@ -49,6 +57,16 @@ class _HomeViewState extends State<HomeView> {
     final side = gutter(context);
     return CustomScrollView(slivers: [
       SliverToBoxAdapter(child: _header()),
+      if (widget.data case final data?)
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, 16, side, 0),
+          sliver: SliverToBoxAdapter(
+            child: CheckInCard(
+                checkIns: data.checkIns,
+                onSave: widget.onCheckIn,
+                onRemind: widget.onRemind),
+          ),
+        ),
       SliverPadding(
         padding: EdgeInsets.fromLTRB(side, 16, side, 12),
         sliver: SliverToBoxAdapter(

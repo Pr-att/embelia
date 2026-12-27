@@ -50,7 +50,9 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       return;
     }
-    NotificationServices().initialiseNotification();
+    NotificationServices()
+        .start()
+        .catchError((Object e) => logger.e('Reminders failed: $e'));
     _load();
     // Keeps the "min left" labels honest, and starts the new day (missed tasks,
     // lapsed streak, fresh tasks) if the app stays open past midnight.
@@ -162,11 +164,23 @@ class _HomeScreenState extends State<HomeScreen> {
           onAddTask: () => showAddTaskSheet(context),
           onProfile: () => showSettingsSheet(context),
           onScore: () {
-            final health = _data?.health;
-            health == null
+            _data?.health == null
                 ? context.pushNamed(MyAppRouteConstants.userHeathProfile)
-                : showScoreSheet(context, health);
+                : showScoreSheet(context, _cubit.answers,
+                    onSaveReadings: _cubit.saveReadings);
           },
+          onCheckIn: _cubit.saveCheckIn,
+          onRemind: Reminder.checkIn.isOn
+              ? null
+              : () async {
+                  final on = await setReminder(Reminder.checkIn, true);
+                  if (!context.mounted) return;
+                  setState(() {});
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(on
+                          ? "We'll remind you at 9 each morning"
+                          : notificationsOff)));
+                },
         ),
       );
 }

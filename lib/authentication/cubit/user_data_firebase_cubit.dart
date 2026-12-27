@@ -2,8 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:meta/meta.dart';
 
+import '../../utils/check_ins.dart';
 import '../../utils/constants.dart';
 import '../../utils/health_score.dart';
+import '../../utils/heart_score.dart';
 import '../../utils/score_engine.dart';
 import '../user_auth.dart';
 import '../user_data_schema.dart';
@@ -166,6 +168,36 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
         UserDataSchema.migrationPatch(map ?? const <String, dynamic>{});
     if (patch.isNotEmpty) {
       await data.doc(UserAuth().userEmail).set(patch, SetOptions(merge: true));
+    }
+  }
+
+  /// Saves the user's own test results. Replaces the earlier ones, so a result
+  /// they cleared is gone.
+  Future<void> saveReadings(Map<String, dynamic> readings) async {
+    await data.doc(UserAuth().userEmail).update({HeartScore.field: readings});
+    answers = {...answers, HeartScore.field: readings};
+  }
+
+  /// Stores today's check-in, replacing an earlier one from today. Shows it
+  /// first: offline, Firestore only finishes the write once it reconnects.
+  Future<void> saveCheckIn(CheckIn checkIn) async {
+    final before = answers;
+    final day = ScoreEngine.localDateString(DateTime.now());
+    final saved = CheckIns.toMap(checkIn);
+    answers = {
+      ...answers,
+      CheckIns.field: {...?answers[CheckIns.field] as Map?, day: saved},
+    };
+    emit(_loadedState());
+    try {
+      await data.doc(UserAuth().userEmail).update({
+        FieldPath([CheckIns.field, day]): saved,
+      });
+    } catch (e) {
+      logger.e('saveCheckIn failed: $e');
+      answers = before;
+      emit(_loadedState());
+      rethrow;
     }
   }
 
@@ -364,6 +396,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
   }) =>
       UserDataFirebaseLoaded(
         health: health,
+        checkIns: CheckIns.from(answers),
         totalTask: totalTask,
         streak: streak,
         longestStreak: longestStreak,

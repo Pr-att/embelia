@@ -3,7 +3,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../authentication/user_auth.dart';
 import '../../geminiAI/chat_bot_cubit.dart';
-import '../../localStorage/local_storage.dart';
 import '../../ui/bloom.dart';
 import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
@@ -15,33 +14,32 @@ Future<void> showSettingsSheet(BuildContext context) => showBloomSheet(
         builder: (context, state) => SettingsView(
           name: UserAuth.displayName,
           email: '${UserAuth().userEmail ?? ''}',
-          reminder: LocalStorage.getBool('waterReminder') ?? false,
+          reminders: {for (final r in Reminder.values) r: r.isOn},
           signingOut: state is AuthLoading,
           error: state is AuthError ? "Couldn't sign out. Try again." : null,
-          onReminder: _setReminder,
+          onReminder: setReminder,
           onSignOut: () async {
             context.read<ChatBotCubit>().reset();
             final auth = context.read<AuthCubit>();
-            // Signing out clears saved settings, so stop the reminder too.
-            await _setReminder(false);
+            // Signing out clears saved settings, so stop the reminders too.
+            for (final r in Reminder.values) {
+              await setReminder(r, false);
+            }
             if (context.mounted) await auth.signOut(context);
           },
         ),
       ),
     );
 
+const notificationsOff =
+    "Allow notifications for Embelia in your phone's settings first.";
+
 /// Returns whether the reminder is on afterwards.
-Future<bool> _setReminder(bool on) async {
+Future<bool> setReminder(Reminder reminder, bool on) async {
   try {
-    final notifications = NotificationServices();
-    on
-        ? await notifications.scheduleNotification(
-            'Water break', 'Time for a glass of water')
-        : await notifications.cancelNotification();
-    await LocalStorage.setBool('waterReminder', on);
-    return on;
+    return await NotificationServices().set(reminder, on);
   } catch (e) {
-    logger.e('Water reminder failed: $e');
+    logger.e('Reminder failed: $e');
     return !on;
   }
 }
@@ -51,7 +49,7 @@ class SettingsView extends StatefulWidget {
       {super.key,
       required this.name,
       required this.email,
-      required this.reminder,
+      required this.reminders,
       required this.signingOut,
       this.error,
       required this.onReminder,
@@ -59,10 +57,10 @@ class SettingsView extends StatefulWidget {
 
   final String name;
   final String email;
-  final bool reminder;
+  final Map<Reminder, bool> reminders;
   final bool signingOut;
   final String? error;
-  final Future<bool> Function(bool) onReminder;
+  final Future<bool> Function(Reminder, bool) onReminder;
   final VoidCallback onSignOut;
 
   @override
@@ -70,7 +68,30 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
-  late bool _reminder = widget.reminder;
+  late final _on = {...widget.reminders};
+  bool _refused = false;
+
+  Future<void> _toggle(Reminder r, bool on) async {
+    setState(() => _on[r] = on);
+    final now = await widget.onReminder(r, on);
+    if (!mounted) return;
+    setState(() {
+      _on[r] = now;
+      _refused = on && !now;
+    });
+  }
+
+  Widget _switch(Reminder r, String title, String when) =>
+      SwitchListTile.adaptive(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
+        activeTrackColor: Bloom.blue,
+        title: Text(title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        subtitle: Text(when,
+            style: const TextStyle(fontSize: 14, color: Bloom.muted)),
+        value: _on[r] ?? false,
+        onChanged: (on) => _toggle(r, on),
+      );
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
@@ -90,23 +111,20 @@ class _SettingsViewState extends State<SettingsView> {
                 color: Bloom.mist,
                 borderRadius: BorderRadius.circular(28),
                 clipBehavior: Clip.antiAlias,
-                child: SwitchListTile.adaptive(
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
-                  activeTrackColor: Bloom.blue,
-                  title: const Text('Water reminder',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Every hour',
-                      style: TextStyle(fontSize: 14, color: Bloom.muted)),
-                  value: _reminder,
-                  onChanged: (on) async {
-                    setState(() => _reminder = on);
-                    final now = await widget.onReminder(on);
-                    if (mounted) setState(() => _reminder = now);
-                  },
-                ),
+                child: Column(children: [
+                  _switch(
+                      Reminder.checkIn, 'Morning check-in', 'Daily at 9 am'),
+                  _switch(Reminder.water, 'Water reminder',
+                      'Every 2 hours, 9 am to 9 pm'),
+                ]),
               ),
+              if (_refused)
+                const Padding(
+                  padding: EdgeInsets.only(top: 14),
+                  child: Text(notificationsOff,
+                      style: TextStyle(
+                          color: Bloom.error, fontWeight: FontWeight.w600)),
+                ),
               if (widget.error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),

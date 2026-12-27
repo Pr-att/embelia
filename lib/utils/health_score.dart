@@ -1,3 +1,5 @@
+import 'check_ins.dart';
+
 /// A 0–100 score for everyday health habits, and the reasons behind it.
 ///
 /// Uses the published points of the American Heart Association's Life's
@@ -13,6 +15,9 @@
 ///
 /// Age, illness, mental health, family history and job never change the score,
 /// and neither do completed tasks. It moves only when these habits do.
+///
+/// Sleep and activity come from the last week of daily check-ins when there are
+/// enough of them, and from the questionnaire otherwise.
 class HealthScore {
   const HealthScore(this.parts);
   final List<ScorePart> parts;
@@ -33,10 +38,13 @@ class HealthScore {
   /// Scores the questionnaire [answers]. Null when an answer is missing, such
   /// as in profiles from before this score existed: no number beats a made-up
   /// one.
-  static HealthScore? from(Map<String, dynamic> answers) {
+  static HealthScore? from(Map<String, dynamic> answers, {DateTime? now}) {
     double? number(String id) => double.tryParse('${answers[id]}');
-    final sleep = number('Avg. Hours of Sleep');
-    final minutes = number('Weekly Activity Minutes');
+    final week = CheckIns.from(answers).week(now ?? DateTime.now());
+    final source = week == null ? '' : ', from your check-ins';
+    final sleep = week?.sleep ?? number('Avg. Hours of Sleep');
+    final minutes =
+        week?.minutes.toDouble() ?? number('Weekly Activity Minutes');
     final portions = number('Fruit and Vegetables');
     final height = number('Height');
     final weight = number('Weight');
@@ -54,9 +62,9 @@ class HealthScore {
     final bmi = weight / (height * height / 10000);
 
     return HealthScore([
-      ScorePart('Sleep', '${_trim(sleep)} hours a night', _sleep(sleep),
+      ScorePart('Sleep', '${_trim(sleep)} hours a night$source', _sleep(sleep),
           'Aim for 7 to 9 hours.'),
-      ScorePart('Activity', '${_trim(minutes)} minutes a week',
+      ScorePart('Activity', '${_trim(minutes)} minutes a week$source',
           _activity(minutes), 'Aim for 150 minutes a week.'),
       ScorePart('Smoking', '$smokes', smokingPoints,
           'Your points rise the longer you stay smoke-free.'),

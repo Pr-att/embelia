@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/authentication/user_auth.dart';
 import 'package:embelia/geminiAI/secrets.dart';
 import 'package:embelia/utils/health_score.dart';
+import 'package:embelia/utils/heart_score.dart';
 import 'package:flutter/material.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -88,7 +89,7 @@ $userData
 
 Work out which three habits would help this person most, then turn each into one
 small task they can finish today. Choose tasks that suit their age, sleep,
-activity, stress, diet, habits and any conditions, and that are safe for them.
+activity, diet, habits and any conditions, and that are safe for them.
 
 For each task provide:
 - "taskName": 2 to 6 everyday words, starting with a verb, like a friend's
@@ -198,42 +199,30 @@ markdown, code fences, comments or other text:
       if (!value.exists) return;
       final age = value.data()!['Age'];
       final alcoholConsumption = value.data()!['Alcohol Consumption'];
-      final allergies = value.data()!['Allergies'];
       final avgHoursOfSleep = value.data()!['Avg. Hours of Sleep'];
       final diet = value.data()!['Diet'];
       final health = HealthScore.from(value.data()!);
-      final familyHistory = value.data()!['Family History'];
       final gender = value.data()!['Gender'];
       final height = value.data()!['Height'];
-      final medicalConditions = value.data()!['Medical Conditions'];
-      final mentalHealthHistory = value.data()!['Mental Health History'];
-      final recreationalDrugUse = value.data()!['Recreational Drug Use'];
+      final conditions = value.data()![HeartScore.conditionsField];
       final smokingHabits = value.data()!['Smoking Habits'];
-      final stressManagement = value.data()!['Stress Management'];
       final weight = value.data()!['Weight'];
-      final name = value.data()!['name'];
       userData.addAll({
         "age": "$age years",
         "alcoholConsumption": alcoholConsumption,
-        "allergies": allergies,
         "avgHoursOfSleep": avgHoursOfSleep,
         "diet": diet,
-        "familyHistory": familyHistory,
         "gender": gender,
         "height": "$height cm",
-        "medicalConditions": medicalConditions,
-        "mentalHealthHistory": mentalHealthHistory,
+        "conditionsToldByADoctor": conditions,
         "weeklyActivityMinutes": value.data()!['Weekly Activity Minutes'],
         "fruitAndVegPortions": value.data()!['Fruit and Vegetables'],
-        "recreationalDrugUse": recreationalDrugUse,
         "smokingHabits": smokingHabits,
-        "stressManagement": stressManagement,
         "weight": weight,
         if (health != null)
           "habitScoresOutOf100": {
             for (final p in health.parts) p.name: p.points
           },
-        "name": name
       });
     });
   }

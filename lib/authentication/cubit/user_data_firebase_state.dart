@@ -10,6 +10,7 @@ class UserDataFirebaseLoading extends UserDataFirebaseState {}
 class UserDataFirebaseLoaded extends UserDataFirebaseState {
   /// Null when the profile predates the current questions.
   final HealthScore? health;
+  final CheckIns checkIns;
   final int totalTask;
   final int streak; // current, day-based
   final int longestStreak;
@@ -29,6 +30,7 @@ class UserDataFirebaseLoaded extends UserDataFirebaseState {
 
   UserDataFirebaseLoaded({
     required this.health,
+    this.checkIns = const CheckIns({}),
     required this.totalTask,
     required this.streak,
     required this.longestStreak,
