@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../constants.dart';
-import '../../routes/router.dart';
+import '../../ui/bloom.dart';
+import '../../utils/faq_search.dart';
 import 'faq_provider_cubit.dart';
 
 class FAQ extends StatefulWidget {
-  static const String id = "FAQ";
   const FAQ({super.key});
 
   @override
@@ -15,176 +13,143 @@ class FAQ extends StatefulWidget {
 }
 
 class _FAQState extends State<FAQ> {
-  final TextEditingController _controller = TextEditingController();
+  final _query = TextEditingController();
+  late final _common = FaqSearch.instance.common(12);
 
   @override
   void dispose() {
-    _controller.dispose();
+    _query.dispose();
     super.dispose();
+  }
+
+  void _search() {
+    final text = _query.text.trim();
+    if (text.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    context.read<FaqProviderCubit>().getFAQAnswer(text);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        centerTitle: true,
-        leading: IconButton(
-          onPressed: () =>
-              GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        backgroundColor: MyColor.primaryColor,
-        title: const Text(
-          "FAQ",
-          style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'OpenSans'),
-        ),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: SingleChildScrollView(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10.0),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: MediaQuery.of(context).size.width * 0.7,
-                      child: TextFormField(
-                        controller: _controller,
-                        decoration: const InputDecoration(
-                          hintText: "Write your query here ...",
-                          labelText: "Query",
-                          border: OutlineInputBorder(
-                            borderSide:
-                                BorderSide(color: Colors.black, width: 2),
-                            borderRadius: BorderRadius.all(
-                              Radius.circular(10),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: MyColor.lightGreyShade,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.all(
-                            Radius.circular(15),
-                          ),
-                        ),
-                        side: const BorderSide(color: Colors.black, width: 1),
-                      ),
-                      onPressed: () async {
-                        if (_controller.text.isEmpty) {
-                          return;
-                        }
-                        await BlocProvider.of<FaqProviderCubit>(context)
-                            .getFAQAnswer(_controller.text);
-                      },
-                      child: const Icon(Icons.search),
-                    ),
-                  ],
-                ),
-              ),
-              Card(
-                color: MyColor.lightGreyShade,
-                shape: const RoundedRectangleBorder(
-                  side: BorderSide(color: Colors.black, width: 1.5),
-                  borderRadius: BorderRadius.all(
-                    Radius.circular(15),
+    final side = gutter(context);
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(
+        child: BlockHeader(
+          color: Bloom.butter,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Help', style: Bloom.title.copyWith(fontSize: 30)),
+            const SizedBox(height: 4),
+            const Text('Answers about mental health',
+                style: TextStyle(fontSize: 16, fontStyle: FontStyle.italic)),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _query,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => _search(),
+              decoration: InputDecoration(
+                hintText: 'What is anxiety?',
+                fillColor: Colors.white,
+                suffixIcon: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: IconButton(
+                    tooltip: 'Search',
+                    onPressed: _search,
+                    icon: const Icon(Icons.search_rounded),
+                    style: IconButton.styleFrom(
+                        backgroundColor: Bloom.ink,
+                        foregroundColor: Colors.white),
                   ),
                 ),
-                child: BlocConsumer<FaqProviderCubit, FaqProviderState>(
-                  listener: (BuildContext context, state) {},
-                  builder: (BuildContext context, FaqProviderState state) {
-                    if (state is FaqProviderLoading) {
-                      return const ListTile(
-                        title: Align(
-                          alignment: Alignment.center,
-                          child: CircularProgressIndicator(
-                            color: Colors.black,
-                          ),
-                        ),
-                      );
-                    } else if (state is FaqProviderLoaded) {
-                      return ListTile(
-                        title: Align(
-                          alignment: Alignment.center,
-                          child: Text(
-                            BlocProvider.of<FaqProviderCubit>(context).answer,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'OpenSans',
-                            ),
-                          ),
-                        ),
-                      );
-                    } else {
-                      return const ListTile(
-                        title: Align(
-                          alignment: Alignment.center,
-                          child: Text(
-                            "Mental Health",
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'OpenSans',
-                            ),
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                ),
               ),
+            ),
+            const SizedBox(height: 24),
+          ]),
+        ),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(side, 20, side, 0),
+        sliver: SliverToBoxAdapter(
+          child: BlocBuilder<FaqProviderCubit, FaqProviderState>(
+            builder: (_, state) => switch (state) {
+              FaqProviderLoading() => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: FlowerSpinner())),
+              FaqProviderLoaded(:final answer) => Entrance(
+                  key: ValueKey(answer),
+                  child: Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 24),
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                        color: Bloom.mint,
+                        borderRadius: BorderRadius.circular(28)),
+                    child: SelectableText(answer,
+                        style: const TextStyle(fontSize: 16, height: 1.55)),
+                  ),
+                ),
+              _ => const SizedBox.shrink(),
+            },
+          ),
+        ),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(
+            side, 0, side, MediaQuery.paddingOf(context).bottom + 16),
+        sliver: SliverToBoxAdapter(
+          child: FutureBuilder(
+            future: _common,
+            builder: (_, snap) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(left: 6, bottom: 12),
+                  child: Text('Common questions',
+                      style:
+                          TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                ),
+                for (final item in snap.data ?? const [])
+                  _Question(item.question, item.answer),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _Question extends StatelessWidget {
+  const _Question(this.question, this.answer);
+  final String question;
+  final String answer;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: Bloom.mist,
+          borderRadius: BorderRadius.circular(28),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            iconColor: Bloom.ink,
+            collapsedIconColor: Bloom.muted,
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
+            childrenPadding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+            expandedAlignment: Alignment.centerLeft,
+            title: Text(question,
+                style: const TextStyle(
+                    fontSize: 16,
+                    height: 1.35,
+                    fontWeight: FontWeight.w700,
+                    color: Bloom.ink)),
+            children: [
+              Text(answer, style: const TextStyle(fontSize: 15, height: 1.55))
             ],
           ),
         ),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        selectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.bold, fontFamily: 'OpenSans'),
-        unselectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.bold, fontFamily: 'OpenSans'),
-        landscapeLayout: BottomNavigationBarLandscapeLayout.linear,
-        elevation: 10,
-        currentIndex: 2,
-        backgroundColor: MyColor.lightGreyShade, // Set the background color
-        selectedItemColor: Colors
-            .orangeAccent.shade400, // Color of selected item's icon and label
-        unselectedItemColor:
-            Colors.grey, // Color of unselected item's icon and label
-        selectedFontSize: 14, // Font size of the selected item's label
-        unselectedFontSize: 12, // Font size of unselected items' labels
-        type: BottomNavigationBarType.fixed, // Fixed type for a stable layout
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home),
-            label: "Home",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.chat_rounded),
-            label: "Chat",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.question_answer),
-            label: "Help",
-            tooltip: "FAQ",
-          ),
-        ],
-        onTap: (index) {
-          if (index == 0) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen);
-          }
-          if (index == 1) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.chatBotScreen);
-          }
-          if (index == 2) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.kFAQ);
-          }
-        },
-      ),
-    );
-  }
+      );
 }

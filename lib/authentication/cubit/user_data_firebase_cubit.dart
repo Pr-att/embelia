@@ -58,11 +58,14 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     return snapshot.exists;
   }
 
+  /// Whether the health profile is finished. Creates the record of a brand-new
+  /// user on the way. One read, because the opening screen waits for it.
   Future<bool> doesUserHealthProfileExist() async {
     final snapshot = await data.doc(UserAuth().userEmail).get();
-    if (!snapshot.exists) return false;
-    final map = snapshot.data();
-    return map?['healthProfileCreated'] == true;
+    if (!snapshot.exists) await createUserData();
+    final ready = snapshot.data()?['healthProfileCreated'] == true;
+    await UserAuth.setProfileReady(ready);
+    return ready;
   }
 
   /// Generate 3 fresh Gemini recommended tasks whenever the user has no tasks
@@ -94,6 +97,10 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
   }
 
   Future createUserData() async {
+    // This cubit outlives a sign-out, so drop the previous user's totals.
+    healthScore = totalTask = streak = prizeMoney = xp = 0;
+    currentStreak = longestStreak = 0;
+    lastActiveDate = null;
     final userData = UserDataSchema(
       email: UserAuth().userEmail,
       healthScore: 0,

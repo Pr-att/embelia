@@ -1,663 +1,378 @@
-import 'dart:convert';
-
-import 'package:animated_text_kit/animated_text_kit.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:embelia/constants.dart';
-import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:embelia/utils/health_score.dart';
-import 'package:lottie/lottie.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
 import '../authentication/user_auth.dart';
 import '../routes/router.dart';
+import '../ui/bloom.dart';
+import '../utils/constants.dart';
 
-class UserHealthProfile extends StatefulWidget {
+/// Saves the finished questionnaire and its score, then opens home.
+class UserHealthProfile extends StatelessWidget {
   const UserHealthProfile({super.key});
 
   @override
-  State<UserHealthProfile> createState() => _UserHealthProfileState();
+  Widget build(BuildContext context) => HealthQuestionnaire(
+        onFinish: (answers) async {
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(UserAuth().userEmail)
+              .set({
+            ...answers,
+            // assessmentScore is the single source of truth for the profile
+            // score (reads fall back to legacy healthScore for old docs).
+            'assessmentScore': HealthScore.calculate(answers).toInt(),
+            'healthProfileCreated': true,
+          }, SetOptions(merge: true));
+          await UserAuth.setProfileReady(true);
+          if (context.mounted) context.goNamed(MyAppRouteConstants.homeScreen);
+        },
+      );
 }
 
-class _UserHealthProfileState extends State<UserHealthProfile>
-    with SingleTickerProviderStateMixin {
-  final PageController _controller = PageController(initialPage: 0);
-  late AnimationController _lottieController;
-  bool _isAnimating = true;
+/// One questionnaire page. [id] is the Firestore field and scoring key, and
+/// [options] are scoring values, so neither can be reworded freely.
+class Question {
+  const Question.number(this.id, this.text, this.min, this.max, this.unit,
+      {required this.start, this.step = 1})
+      : options = const [];
+  const Question.choice(this.id, this.text, this.options)
+      : min = 0,
+        max = 0,
+        start = 0,
+        step = 1,
+        unit = '';
+
+  final String id;
+  final String text;
+  final List<String> options;
+  final double min;
+  final double max;
+
+  /// Where the slider begins.
+  final double start;
+  final double step;
+  final String unit;
+}
+
+const questions = [
+  Question.number('Age', 'How old are you?', 18, 80, 'years', start: 25),
+  Question.number('Height', 'How tall are you?', 140, 200, 'cm', start: 170),
+  Question.number('Weight', 'What do you weigh?', 40, 150, 'kg', start: 65),
+  Question.number('Avg. Hours of Sleep', 'How long do you sleep each night?', 4,
+      12, 'hours',
+      start: 7, step: 0.5),
+  Question.number('Physical Activity Hours',
+      'How long are you physically active each day?', 0, 5, 'hours',
+      start: 1, step: 0.5),
+  Question.choice('Gender', 'Select your gender', ['Male', 'Female']),
+  Question.choice('Medical Conditions', 'Do you have any medical conditions?',
+      ['No', 'Yes']),
+  Question.choice('Allergies', 'Do you have any allergies?', ['No', 'Yes']),
+  Question.choice('Diet', 'What is your dietary preference?',
+      ['Balanced', 'Vegetarian', 'Vegan', 'Non Vegetarian', 'Paleo', 'Keto']),
+  Question.choice('Exercise Routine', 'What describes your exercise routine?',
+      ['Regular', 'Irregular', 'Sedentary', 'Athletic']),
+  Question.choice('Smoking Habits', 'What describes your smoking habits?',
+      ['Non-Smoker', 'Smoker', 'Occasional', 'Former Smoker']),
+  Question.choice('Alcohol Consumption', 'How much alcohol do you drink?',
+      ['Low', 'Moderate', 'High', 'Non-Drinker']),
+  Question.choice('Recreational Drug Use', 'Do you use recreational drugs?',
+      ['No', 'Yes', 'Recreational']),
+  Question.choice('Stress Management', 'How well do you manage stress?',
+      ['Poor', 'Good', 'Moderate', 'Excellent']),
+  Question.choice(
+      'Mental Health History',
+      'Do you have a history of mental health issues?',
+      ['Stable', 'History', 'Depression', 'Anxiety']),
+  Question.choice(
+      'Family History',
+      'Is there a family history of genetic conditions?',
+      ['No', 'Yes', 'Genetic Conditions']),
+  Question.choice('Sleep Schedule', 'What describes your sleep schedule?',
+      ['Regular', 'Irregular', 'Night Owl', 'Early Bird']),
+  Question.number('Screen Time', 'How much screen time do you have each day?',
+      1, 10, 'hours',
+      start: 4, step: 0.5),
+  Question.choice('Occupation', 'What is your occupation?', [
+    'Office Job',
+    'Manual Labor',
+    'Student',
+    'Other',
+    'Healthcare Professional',
+    'Freelancer'
+  ]),
+];
+
+class HealthQuestionnaire extends StatefulWidget {
+  const HealthQuestionnaire({super.key, required this.onFinish});
+  final Future<void> Function(Map<String, dynamic> answers) onFinish;
 
   @override
-  void initState() {
-    _isAnimating = true;
-    _lottieController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
-    Future.delayed(const Duration(seconds: 10), () {
-      if (!mounted) return;
-      _lottieController.stop();
-    });
-    super.initState();
-  }
+  State<HealthQuestionnaire> createState() => _HealthQuestionnaireState();
+}
+
+class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
+  final _pages = PageController();
+  final _answers = <String, dynamic>{};
+  int _index = 0;
+  bool _moving = false;
+  bool _saving = false;
+  String? _error;
 
   @override
   void dispose() {
-    _controller.dispose();
-    _lottieController.dispose();
+    _pages.dispose();
     super.dispose();
   }
 
+  Future<void> _go(int index) async {
+    if (_moving) return;
+    _moving = true;
+    setState(() => _index = index);
+    if (reduceMotion(context)) {
+      _pages.jumpToPage(index);
+    } else {
+      await _pages.animateToPage(index,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic);
+    }
+    _moving = false;
+  }
+
+  Future<void> _answer(Question q, String value) async {
+    if (_moving || _saving) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _answers[q.id] = value;
+      _error = null;
+    });
+    if (_index < questions.length - 1) return _go(_index + 1);
+    setState(() => _saving = true);
+    try {
+      await widget.onFinish(Map.of(_answers));
+    } catch (e) {
+      logger.e('Saving the health profile failed: $e');
+      _error = "We couldn't save your answers. Please try again.";
+    }
+    if (mounted) setState(() => _saving = false);
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        title: const Text(
-          "Hello There!",
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            fontFamily: 'Ubuntu',
-          ),
-        ),
-        backgroundColor: MyColor.primaryColor,
-        centerTitle: true,
-      ),
-      body: Center(
-        child: Column(
-          children: [
-            Expanded(
-              flex: 3,
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: 20,
-                  ),
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Expanded(
-                        flex: 3,
-                        child: Text(
-                          "Embelia",
-                          style: TextStyle(
-                            fontSize: 45,
-                            fontWeight: FontWeight.w900,
-                            fontFamily: 'Raleway',
-                            color: Color(MyColorHexCode.cerise),
-                          ),
-                        ),
-                      ),
-                      if (_isAnimating == true)
-                        Expanded(
-                          flex: 3,
-                          child: AnimatedTextKit(
-                            totalRepeatCount: 1,
-                            animatedTexts: [
-                              RotateAnimatedText(
-                                'HAPPY',
-                                textStyle: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: 'Raleway',
-                                  color: Colors.black,
-                                ),
-                              ),
-                              RotateAnimatedText(
-                                'HEALTHY',
-                                textStyle: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: 'Raleway',
-                                  color: Colors.black,
-                                ),
-                              ),
-                              RotateAnimatedText(
-                                'HOLISTIC',
-                                textStyle: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: 'Raleway',
-                                  color: Colors.black,
-                                ),
-                              ),
-                            ],
-                            onFinished: () {
-                              setState(() {
-                                _isAnimating = false;
-                              });
-                            },
-                          ),
-                        )
-                      else
-                        Expanded(
-                          flex: 3,
-                          child: SizedBox(
-                            width: MediaQuery.of(context).size.width * 0.6,
-                            child: const Text(
-                              "Your Personal Health Assistant",
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                                fontFamily: 'Raleway',
-                                color: Colors.black,
-                              ),
+  Widget build(BuildContext context) => PopScope(
+        canPop: _index == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !_saving) _go(_index - 1);
+        },
+        child: Scaffold(
+          body: Column(children: [
+            BlockHeader(
+              color: (_index ~/ 3).isEven ? Bloom.sky : Bloom.mint,
+              child: SizedBox(
+                height: 112,
+                child: Row(children: [
+                  AnimatedSize(
+                    duration: reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    child: _index == 0
+                        ? const SizedBox(height: 48)
+                        : Padding(
+                            padding: const EdgeInsets.only(right: 14),
+                            child: IconButton(
+                              tooltip: 'Previous question',
+                              onPressed: _saving ? null : () => _go(_index - 1),
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              style: IconButton.styleFrom(
+                                  fixedSize: const Size(48, 48),
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: Bloom.ink,
+                                  disabledBackgroundColor: Colors.white),
                             ),
                           ),
-                        ),
-                    ],
                   ),
                   Expanded(
-                    flex: 3,
-                    child: Lottie.asset(
-                      "assets/stickers/hello-bot.json",
-                      frameBuilder: (context, child, composition) {
-                        return AnimatedOpacity(
-                          opacity: composition == null ? 0 : 1,
-                          duration: const Duration(seconds: 1),
-                          curve: Curves.easeOut,
-                          child: child,
-                        );
-                      },
-                      frameRate: FrameRate.max,
-                      controller: _lottieController,
-                      fit: BoxFit.fill,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('About you', style: Bloom.title),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                              'Question ${_index + 1} of ${questions.length}',
+                              style: const TextStyle(
+                                  fontSize: 15, fontStyle: FontStyle.italic)),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(
-                    width: 20,
-                  ),
-                ],
+                  // The daisy opens as the questionnaire fills in.
+                  Flower(
+                      size: 108,
+                      petals: 10 * (_index + 1) / questions.length,
+                      duration: const Duration(milliseconds: 600)),
+                ]),
               ),
             ),
             Expanded(
-              flex: 15,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 500),
-                transform: Matrix4.translationValues(5, 5, 0),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                padding: const EdgeInsets.all(20),
-                child: PageView(
-                  controller: _controller,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question: "How old are you?",
-                      min: 18,
-                      max: 80,
-                      questionID: "Age",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question: "What is your height (in cm)?",
-                      min: 140,
-                      max: 200,
-                      questionID: "Height",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question: "What is your weight (in kg)?",
-                      min: 40,
-                      max: 150,
-                      questionID: "Weight",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question: "How many hours do you sleep per night?",
-                      min: 4,
-                      max: 12,
-                      questionID: "Avg. Hours of Sleep",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question:
-                          "How many hours do you engage in physical activity per day?",
-                      min: 0,
-                      max: 5,
-                      questionID: "Physical Activity Hours",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "Select your gender",
-                      options: const ["Male", "Female"],
-                      questionID: "Gender",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "Do you have any medical conditions?",
-                      options: const ["No", "Yes"],
-                      questionID: "Medical Conditions",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "Do you have any allergies?",
-                      options: const ["No", "Yes"],
-                      questionID: "Allergies",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What is your dietary preference?",
-                      options: const [
-                        "Balanced",
-                        "Vegetarian",
-                        "Vegan",
-                        "Non Vegetarian",
-                        "Paleo",
-                        "Keto"
-                      ],
-                      questionID: "Diet",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What best describes your exercise routine?",
-                      options: const [
-                        "Regular",
-                        "Irregular",
-                        "Sedentary",
-                        "Athletic"
-                      ],
-                      questionID: "Exercise Routine",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What best describes your smoking habits?",
-                      options: const [
-                        "Non-Smoker",
-                        "Smoker",
-                        "Occasional",
-                        "Former Smoker"
-                      ],
-                      questionID: "Smoking Habits",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What best describes your alcohol consumption?",
-                      options: const ["Low", "Moderate", "High", "Non-Drinker"],
-                      questionID: "Alcohol Consumption",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "Do you use recreational drugs?",
-                      options: const ["No", "Yes", "Recreational"],
-                      questionID: "Recreational Drug Use",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "How would you rate your stress management?",
-                      options: const ["Poor", "Good", "Moderate", "Excellent"],
-                      questionID: "Stress Management",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question:
-                          "Do you have a history of mental health issues?",
-                      options: const [
-                        "Stable",
-                        "History",
-                        "Depression",
-                        "Anxiety"
-                      ],
-                      questionID: "Mental Health History",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question:
-                          "Is there a family history of genetic conditions?",
-                      options: const ["No", "Yes", "Genetic Conditions"],
-                      questionID: "Family History",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What best describes your sleep schedule?",
-                      options: const [
-                        "Regular",
-                        "Irregular",
-                        "Night Owl",
-                        "Early Bird"
-                      ],
-                      questionID: "Sleep Schedule",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: false,
-                      question:
-                          "How many hours of screen time do you have daily?",
-                      min: 1,
-                      max: 10,
-                      questionID: "Screen Time",
-                      controller: _controller,
-                    ),
-                    HealthProfileCard(
-                      isMultipleAnswer: true,
-                      question: "What is your occupation?",
-                      options: const [
-                        "Office Job",
-                        "Manual Labor",
-                        "Student",
-                        "Other",
-                        "Healthcare Professional",
-                        "Freelancer"
-                      ],
-                      questionID: "Occupation",
-                      controller: _controller,
-                    ),
-                  ],
-                ),
+              child: PageView.builder(
+                controller: _pages,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: questions.length,
+                itemBuilder: (_, i) => _page(questions[i]),
               ),
             ),
-            const Spacer(),
-            const Expanded(
-              flex: 1,
-              child: Text(
-                "*All data is stored anonymously",
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w400,
-                  fontFamily: 'Ubuntu',
-                  color: Colors.black,
-                ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                    gutter(context), 8, gutter(context), 16),
+                child: _error != null
+                    ? Text(_error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Bloom.error, fontWeight: FontWeight.w600))
+                    : const Text(
+                        'Your answers shape your score, tasks and assistant.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 14, color: Bloom.muted)),
               ),
             ),
-          ],
+          ]),
+        ),
+      );
+
+  Widget _page(Question q) => Center(
+        child: SingleChildScrollView(
+          padding:
+              EdgeInsets.symmetric(horizontal: gutter(context), vertical: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(q.text, textAlign: TextAlign.center, style: Bloom.title),
+              const SizedBox(height: 28),
+              if (q.options.isEmpty)
+                _NumberInput(
+                  question: q,
+                  initial: double.tryParse('${_answers[q.id]}'),
+                  onNext: (v) => _answer(q, v),
+                )
+              else
+                for (final o in q.options)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _option(q, o),
+                  ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _option(Question q, String option) {
+    final selected = _answers[q.id] == option;
+    return Semantics(
+      selected: selected,
+      child: PressScale(
+        child: FilledButton(
+          onPressed: () => _answer(q, option),
+          style: FilledButton.styleFrom(
+            backgroundColor: selected ? Bloom.ink : Bloom.mist,
+            foregroundColor: selected ? Colors.white : Bloom.ink,
+          ),
+          child: selected && _saving
+              ? const FlowerSpinner(size: 32)
+              : Text(option, textAlign: TextAlign.center),
         ),
       ),
     );
   }
 }
 
-class HealthProfileCard extends StatefulWidget {
-  final bool isMultipleAnswer;
-  final String question;
-  final String questionID;
-  final List<String>? options;
-  final PageController? controller;
-  final double? min;
-  final double? max;
-  const HealthProfileCard(
-      {super.key,
-      required this.isMultipleAnswer,
-      required this.question,
-      this.options,
-      required this.questionID,
-      this.controller,
-      this.min,
-      this.max});
+class _NumberInput extends StatefulWidget {
+  const _NumberInput(
+      {required this.question, required this.initial, required this.onNext});
+  final Question question;
+  final double? initial;
+  final ValueChanged<String> onNext;
 
   @override
-  State<HealthProfileCard> createState() => _HealthProfileCardState();
+  State<_NumberInput> createState() => _NumberInputState();
 }
 
-class _HealthProfileCardState extends State<HealthProfileCard> {
-  final TextEditingController _controller = TextEditingController();
+class _NumberInputState extends State<_NumberInput> {
+  late double _value = widget.initial ?? widget.question.start;
 
-  List<String> features = [
-    'Age',
-    'Height',
-    'Weight',
-    'BMI',
-    'Avg. Hours of Sleep',
-    'Physical Activity Hours',
-    'Gender',
-    'Medical Conditions',
-    'Allergies',
-    'Diet',
-    'Exercise Routine',
-    'Smoking Habits',
-    'Alcohol Consumption',
-    'Recreational Drug Use',
-    'Stress Management',
-    'Mental Health History',
-    'Family History',
-    'Sleep Schedule',
-    'Screen Time',
-    'Occupation',
-  ];
-
-  // Get Data from Firebase
-  Map<String, dynamic> myFinalData = {};
-
-  Future<void> getData() async {
-    final data = FirebaseFirestore.instance.collection('users');
-    var myData = await data.doc(UserAuth().userEmail).get();
-    Map<String, dynamic> userData = {};
-    userData = myData.data() as Map<String, dynamic>;
-
-    for (String feature in userData.keys) {
-      if (features.contains(feature)) {
-        myFinalData[feature] = userData[feature];
-      }
-    }
+  double _snap(double v) {
+    final q = widget.question;
+    return ((v / q.step).round() * q.step).clamp(q.min, q.max).toDouble();
   }
 
-  @override
-  void initState() {
-    super.initState();
+  void _set(double v) {
+    final next = _snap(v);
+    if (next == _value) return;
+    HapticFeedback.selectionClick();
+    setState(() => _value = next);
   }
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  String _format(double v) => v % 1 == 0 ? '${v.toInt()}' : '$v';
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: MyColor.primaryColor, width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 18,
-              offset: const Offset(0, 8),
-            ),
-          ],
+    final q = widget.question;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        _step(Icons.remove_rounded, 'Less',
+            _value > q.min ? () => _set(_value - q.step) : null),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(children: [
+              Text(_format(_value),
+                  style: const TextStyle(
+                      fontSize: 72,
+                      height: 1.1,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -2)),
+              Text(q.unit,
+                  style: const TextStyle(fontSize: 17, color: Bloom.muted)),
+            ]),
+          ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              widget.question,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 22,
-                height: 1.3,
-                fontWeight: FontWeight.w800,
-                fontFamily: 'Raleway',
-                color: MyColor.secondaryColor,
-              ),
-            ),
-            const SizedBox(height: 26),
-            if (widget.isMultipleAnswer)
-              ...widget.options!.map(
-                (option) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      foregroundColor: MyColor.secondaryColor,
-                      backgroundColor:
-                          MyColor.primaryColor.withValues(alpha: 0.45),
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      side: BorderSide(
-                        color: MyColor.secondaryColor.withValues(alpha: 0.18),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    onPressed: () async {
-                      // Save the answer
-                      final data =
-                          FirebaseFirestore.instance.collection('users');
-                      await data.doc(UserAuth().userEmail).set({
-                        widget.questionID: option,
-                      }, SetOptions(merge: true));
-
-                      // Last question is page index 18
-                      if (widget.controller!.page!.toInt() < 18) {
-                        widget.controller!.nextPage(
-                            duration: const Duration(milliseconds: 500),
-                            curve: Curves.easeOutCubic);
-                      } else {
-                        await getData();
-                        debugPrint(jsonEncode(myFinalData));
-                        final score = HealthScore.calculate(myFinalData);
-                        await FirebaseFirestore.instance
-                            .collection('users')
-                            .doc(UserAuth().userEmail)
-                            .set({
-                          // assessmentScore is the single source of truth for
-                          // the profile score (legacy healthScore is no longer
-                          // written; reads fall back to it for old docs).
-                          'assessmentScore': score.toInt(),
-                          'healthProfileCreated': true,
-                        }, SetOptions(merge: true));
-                        if (!context.mounted) return;
-                        GoRouter.of(context)
-                            .goNamed(MyAppRouteConstants.homeScreen);
-                      }
-                    },
-                    child: Text(
-                      option,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: 'Ubuntu',
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            else ...[
-              TextFormField(
-                keyboardType: TextInputType.number,
-                controller: _controller,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: 'Ubuntu',
-                ),
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: MyColor.lightGreyShade.withValues(alpha: 0.5),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
-                  ),
-                  hintText:
-                      "Between ${widget.min!.ceil()} and ${widget.max!.ceil()}",
-                  hintStyle: const TextStyle(
-                    fontSize: 15,
-                    fontFamily: 'Ubuntu',
-                    color: Colors.black45,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: const Color(MyColorHexCode.cerise),
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: () {
-                  final value = double.tryParse(_controller.text);
-                  if (value != null &&
-                      value >= widget.min! &&
-                      value <= widget.max!) {
-                    final data =
-                        FirebaseFirestore.instance.collection('users');
-                    data.doc(UserAuth().userEmail).set({
-                      widget.questionID: _controller.text,
-                    }, SetOptions(merge: true));
-                    FocusScope.of(context).unfocus();
-                    widget.controller!.nextPage(
-                        duration: const Duration(milliseconds: 500),
-                        curve: Curves.easeOutCubic);
-                  } else {
-                    showDialog(
-                      context: context,
-                      builder: (context) {
-                        return AlertDialog(
-                          title: const Text(
-                            "Invalid Input",
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Ubuntu',
-                            ),
-                          ),
-                          content: const Text(
-                            "Please enter a valid value",
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Ubuntu',
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () {
-                                Navigator.pop(context);
-                              },
-                              child: const Text(
-                                "OK",
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.bold,
-                                  fontFamily: 'Ubuntu',
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  }
-                },
-                child: const Text(
-                  "Next",
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: 'Ubuntu',
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        _step(Icons.add_rounded, 'More',
+            _value < q.max ? () => _set(_value + q.step) : null),
+      ]),
+      const SizedBox(height: 20),
+      Slider(
+        value: _value,
+        min: q.min,
+        max: q.max,
+        divisions: ((q.max - q.min) / q.step).round(),
+        semanticFormatterCallback: (v) => '${_format(v)} ${q.unit}',
+        onChanged: _set,
       ),
-    );
+      const SizedBox(height: 24),
+      PressScale(
+        child: FilledButton(
+            onPressed: () => widget.onNext(_format(_value)),
+            child: const Text('Next')),
+      ),
+    ]);
   }
+
+  Widget _step(IconData icon, String label, VoidCallback? onTap) => IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        icon: Icon(icon),
+        style: IconButton.styleFrom(
+            fixedSize: const Size(56, 56),
+            backgroundColor: Bloom.mist,
+            foregroundColor: Bloom.ink),
+      );
 }

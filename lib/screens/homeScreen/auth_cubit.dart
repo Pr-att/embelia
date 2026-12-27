@@ -1,5 +1,5 @@
 import 'package:bloc/bloc.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../authentication/user_auth.dart';
@@ -11,17 +11,17 @@ part 'auth_state.dart';
 class AuthCubit extends Cubit<AuthState> {
   AuthCubit() : super(AuthInitial());
 
-  Future signOut(BuildContext context) async {
+  Future<void> signOut(BuildContext context) async {
     emit(AuthLoading());
-    UserAuth().signOutFromGoogle().then((value) async {
+    try {
+      await UserAuth().signOutFromGoogle();
       await LocalStorage.clear();
-      await Future.delayed(const Duration(seconds: 2));
+      emit(AuthSignOut());
       if (context.mounted) {
         GoRouter.of(context).goNamed(MyAppRouteConstants.initialScreen);
       }
-      emit(AuthSignOut());
-    }).catchError((e) {
+    } catch (e) {
       emit(AuthError(e.toString()));
-    });
+    }
   }
 }

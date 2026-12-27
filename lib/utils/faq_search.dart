@@ -21,6 +21,7 @@ class FaqSearch {
       "I can help with mental-health topics.";
 
   bool _ready = false;
+  final List<String> _questions = <String>[];
   final List<String> _answers = <String>[];
   final List<Map<String, double>> _docVectors = <Map<String, double>>[];
   final Map<String, double> _idf = <String, double>{};
@@ -66,6 +67,15 @@ class FaqSearch {
     return _answers[bestIndex];
   }
 
+  /// The first [count] questions with their answers, for browsing.
+  Future<List<({String question, String answer})>> common(int count) async {
+    await _ensureLoaded();
+    return [
+      for (var i = 0; i < _questions.length && i < count; i++)
+        (question: _questions[i], answer: _answers[i])
+    ];
+  }
+
   Future<void> _ensureLoaded() async {
     if (_ready) return;
     final raw = await rootBundle.loadString(_assetPath);
@@ -75,7 +85,8 @@ class FaqSearch {
     for (final item in data) {
       final map = item as Map<String, dynamic>;
       _answers.add((map['answer'] ?? '').toString());
-      docTokens.add(_tokenize((map['question'] ?? '').toString()));
+      _questions.add((map['question'] ?? '').toString());
+      docTokens.add(_tokenize(_questions.last));
     }
 
     // Document frequency per term.

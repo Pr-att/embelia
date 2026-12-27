@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
+import '../constants.dart';
 import '../localStorage/local_storage.dart';
 
 class UserAuth extends ChangeNotifier {
@@ -31,6 +32,19 @@ class UserAuth extends ChangeNotifier {
       _user?.displayName ??
       LocalStorage.getString('name') ??
       userEmail;
+
+  /// First name-like label for greetings: the saved name, or the part of the
+  /// email before the @ when no name is known yet.
+  static String get displayName =>
+      '${UserAuth().userName ?? 'there'}'.split('@').first.toTitleCase();
+
+  /// Whether this phone has already seen the signed-in user's finished health
+  /// profile, so the app can open without asking Firestore first.
+  static bool get profileReady =>
+      LocalStorage.getString('profileReady') == '${UserAuth().userEmail}';
+
+  static Future<void> setProfileReady(bool ready) => LocalStorage.setString(
+      'profileReady', ready ? '${UserAuth().userEmail}' : '');
 
   set user(GoogleSignInAccount? user) {
     _user = user;
@@ -78,5 +92,6 @@ class UserAuth extends ChangeNotifier {
       await googleSignIn.signOut();
     }
     await FirebaseAuth.instance.signOut();
+    _user = null;
   }
 }
