@@ -25,12 +25,9 @@ Future<void> addTask(UserDataFirebaseCubit cubit, String name, double hours,
 
 Future<void> showAddTaskSheet(BuildContext context) {
   final cubit = context.read<UserDataFirebaseCubit>();
-  return showModalBottomSheet(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    constraints: const BoxConstraints(maxWidth: 600),
-    builder: (_) => AddTaskForm(
+  return showBloomSheet(
+    context,
+    (_) => AddTaskForm(
       onAdd: (name, hours, dueAt) => addTask(cubit, name, hours, dueAt: dueAt),
     ),
   );

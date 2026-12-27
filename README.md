@@ -18,8 +18,14 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
   (`gemini-2.5-flash`).
 - 🗣️ **Voice** — speech-to-text input and text-to-speech responses.
 - ❓ **FAQ search** — on-device search over a FAQ knowledge base.
+- 🌼 **Health score** — five everyday habits, scored with the published Life's
+  Essential 8 points, with every point explained.
+- 🫀 **Heart model** — our own model, trained on real survey data, estimates the
+  full heart score until you add your test results. See [below](#the-heart-model).
+- ☀️ **Daily check-in** — three taps for sleep, activity and mood. Four in a week
+  and the health score uses your real days instead of a one-time guess.
 - 🎨 **Bloom design** — one font family, colour blocks and a daisy that opens as
-  your wellness score rises. Shared pieces live in `lib/ui/bloom.dart`.
+  your health score rises. Shared pieces live in `lib/ui/bloom.dart`.
 
 ## Tech stack
 
@@ -111,7 +117,36 @@ lib/
 ├── localStorage/     # SharedPreferences wrappers
 ├── constants.dart    # String helpers
 └── main.dart         # App entry point
+ml/
+└── train.py          # Trains the heart model
 ```
+
+## The heart model
+
+The habits score can't see blood pressure, cholesterol or blood sugar. For those
+three, `ml/train.py` trains a small linear model on 6,439 US adults from
+[NHANES](https://wwwn.cdc.gov/nchs/nhanes/), a public CDC health survey. It uses
+age, sex, BMI and what a doctor has already told the person, and runs on the phone as plain Dart.
+
+| Tested on people it had not seen | Average error, full score out of 100 |
+| -------------------------------- | ------------------------------------ |
+| Assuming everyone is average     | 6.3                                  |
+| Without the doctor question      | 5.0                                  |
+| **This model**                   | **4.5**                              |
+| Boosted trees                    | 4.5                                  |
+
+Know its limits:
+
+- It explains under half of the differences in the three tests, so the app
+  shows a range, never a predicted reading, and asks people to get tested.
+- The errors above cover only the three estimated tests, not mistakes in
+  someone's answers.
+- It was trained in the US. It scores Asian adults about 2 points too high and
+  has not been tested on people in India.
+- It is not a medical device.
+
+To train it again: `uv run ml/train.py`. This rewrites
+`lib/utils/heart_model.dart` and the cases the Dart tests check it against.
 
 ## Files you must provide locally
 

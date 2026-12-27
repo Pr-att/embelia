@@ -1,9 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/utils/health_score.dart';
+import 'package:embelia/utils/heart_score.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../authentication/cubit/user_data_firebase_cubit.dart';
 import '../authentication/user_auth.dart';
 import '../routes/router.dart';
 import '../ui/bloom.dart';
@@ -14,31 +17,44 @@ class UserHealthProfile extends StatelessWidget {
   const UserHealthProfile({super.key});
 
   @override
-  Widget build(BuildContext context) => HealthQuestionnaire(
-        onFinish: (answers) async {
-          await FirebaseFirestore.instance
-              .collection('users')
-              .doc(UserAuth().userEmail)
-              .set({
-            ...answers,
-            // assessmentScore is the single source of truth for the profile
-            // score (reads fall back to legacy healthScore for old docs).
-            'assessmentScore': HealthScore.calculate(answers).toInt(),
-            'healthProfileCreated': true,
-          }, SetOptions(merge: true));
-          await UserAuth.setProfileReady(true);
-          if (context.mounted) context.goNamed(MyAppRouteConstants.homeScreen);
-        },
-      );
+  Widget build(BuildContext context) {
+    final user = context.read<UserDataFirebaseCubit>();
+    // Opened from home to change answers, rather than on the way in.
+    final updating = context.canPop();
+    return HealthQuestionnaire(
+      initial: user.answers,
+      onClose: updating ? context.pop : null,
+      onFinish: (answers) async {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(UserAuth().userEmail)
+            .set({
+          ...answers,
+          // For older versions of the app. This one works it out from the
+          // answers every time.
+          'assessmentScore': HealthScore.from(answers)?.total ?? 0,
+          'healthProfileCreated': true,
+        }, SetOptions(merge: true));
+        await UserAuth.setProfileReady(true);
+        if (updating) await user.init();
+        if (!context.mounted) return;
+        updating
+            ? context.pop()
+            : context.goNamed(MyAppRouteConstants.homeScreen);
+      },
+    );
+  }
 }
 
 /// One questionnaire page. [id] is the Firestore field and scoring key, and
 /// [options] are scoring values, so neither can be reworded freely.
 class Question {
   const Question.number(this.id, this.text, this.min, this.max, this.unit,
-      {required this.start, this.step = 1})
-      : options = const [];
-  const Question.choice(this.id, this.text, this.options)
+      {required this.start, this.step = 1, this.hint})
+      : options = const [],
+        many = false;
+  const Question.choice(this.id, this.text, this.options,
+      {this.many = false, this.hint})
       : min = 0,
         max = 0,
         start = 0,
@@ -48,6 +64,9 @@ class Question {
   final String id;
   final String text;
   final List<String> options;
+
+  /// Any number of [options] can be picked, including none.
+  final bool many;
   final double min;
   final double max;
 
@@ -55,59 +74,53 @@ class Question {
   final double start;
   final double step;
   final String unit;
+  final String? hint;
 }
 
-const questions = [
-  Question.number('Age', 'How old are you?', 18, 80, 'years', start: 25),
-  Question.number('Height', 'How tall are you?', 140, 200, 'cm', start: 170),
-  Question.number('Weight', 'What do you weigh?', 40, 150, 'kg', start: 65),
-  Question.number('Avg. Hours of Sleep', 'How long do you sleep each night?', 4,
-      12, 'hours',
+final questions = [
+  const Question.number('Age', 'How old are you?', 18, 80, 'years', start: 25),
+  const Question.number('Height', 'How tall are you?', 140, 200, 'cm',
+      start: 170),
+  const Question.number('Weight', 'What do you weigh?', 40, 150, 'kg',
+      start: 65),
+  const Question.number('Avg. Hours of Sleep',
+      'How long do you sleep each night?', 3, 12, 'hours',
       start: 7, step: 0.5),
-  Question.number('Physical Activity Hours',
-      'How long are you physically active each day?', 0, 5, 'hours',
-      start: 1, step: 0.5),
-  Question.choice('Gender', 'Select your gender', ['Male', 'Female']),
-  Question.choice('Medical Conditions', 'Do you have any medical conditions?',
-      ['No', 'Yes']),
-  Question.choice('Allergies', 'Do you have any allergies?', ['No', 'Yes']),
-  Question.choice('Diet', 'What is your dietary preference?',
+  const Question.number('Weekly Activity Minutes',
+      'How many minutes do you exercise in a week?', 0, 420, 'minutes a week',
+      start: 60,
+      step: 15,
+      hint: 'Count anything that makes you breathe harder, like a brisk walk.'),
+  const Question.number('Fruit and Vegetables',
+      'How much fruit and veg do you eat each day?', 0, 10, 'portions a day',
+      start: 2, hint: 'One portion is about a handful.'),
+  Question.choice('Smoking Habits', 'Do you smoke or vape?',
+      HealthScore.smoking.keys.toList()),
+  const Question.choice('Gender', 'Select your gender', ['Male', 'Female']),
+  const Question.choice(
+      HeartScore.conditionsField,
+      'Has a doctor told you that you have any of these?',
+      HeartScore.conditions,
+      many: true,
+      hint: 'Pick all that apply.'),
+  const Question.choice('Diet', 'What is your dietary preference?',
       ['Balanced', 'Vegetarian', 'Vegan', 'Non Vegetarian', 'Paleo', 'Keto']),
-  Question.choice('Exercise Routine', 'What describes your exercise routine?',
-      ['Regular', 'Irregular', 'Sedentary', 'Athletic']),
-  Question.choice('Smoking Habits', 'What describes your smoking habits?',
-      ['Non-Smoker', 'Smoker', 'Occasional', 'Former Smoker']),
-  Question.choice('Alcohol Consumption', 'How much alcohol do you drink?',
+  const Question.choice('Alcohol Consumption', 'How much alcohol do you drink?',
       ['Low', 'Moderate', 'High', 'Non-Drinker']),
-  Question.choice('Recreational Drug Use', 'Do you use recreational drugs?',
-      ['No', 'Yes', 'Recreational']),
-  Question.choice('Stress Management', 'How well do you manage stress?',
-      ['Poor', 'Good', 'Moderate', 'Excellent']),
-  Question.choice(
-      'Mental Health History',
-      'Do you have a history of mental health issues?',
-      ['Stable', 'History', 'Depression', 'Anxiety']),
-  Question.choice(
-      'Family History',
-      'Is there a family history of genetic conditions?',
-      ['No', 'Yes', 'Genetic Conditions']),
-  Question.choice('Sleep Schedule', 'What describes your sleep schedule?',
-      ['Regular', 'Irregular', 'Night Owl', 'Early Bird']),
-  Question.number('Screen Time', 'How much screen time do you have each day?',
-      1, 10, 'hours',
-      start: 4, step: 0.5),
-  Question.choice('Occupation', 'What is your occupation?', [
-    'Office Job',
-    'Manual Labor',
-    'Student',
-    'Other',
-    'Healthcare Professional',
-    'Freelancer'
-  ]),
 ];
 
 class HealthQuestionnaire extends StatefulWidget {
-  const HealthQuestionnaire({super.key, required this.onFinish});
+  const HealthQuestionnaire(
+      {super.key,
+      required this.onFinish,
+      this.initial = const {},
+      this.onClose});
+
+  /// Earlier answers to start from.
+  final Map<String, dynamic> initial;
+
+  /// Leaves without saving. Null when the answers are needed to go on.
+  final VoidCallback? onClose;
   final Future<void> Function(Map<String, dynamic> answers) onFinish;
 
   @override
@@ -116,7 +129,10 @@ class HealthQuestionnaire extends StatefulWidget {
 
 class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
   final _pages = PageController();
-  final _answers = <String, dynamic>{};
+  late final _answers = <String, dynamic>{
+    for (final q in questions)
+      if (widget.initial[q.id] != null) q.id: widget.initial[q.id],
+  };
   int _index = 0;
   bool _moving = false;
   bool _saving = false;
@@ -142,7 +158,22 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
     _moving = false;
   }
 
-  Future<void> _answer(Question q, String value) async {
+  void _toggle(Question q, String option) {
+    if (_moving || _saving) return;
+    HapticFeedback.selectionClick();
+    final picked = _picked(q);
+    setState(() => _answers[q.id] = [
+          for (final o in q.options)
+            if (picked.contains(o) != (o == option)) o
+        ]);
+  }
+
+  List<Object?> _picked(Question q) {
+    final a = _answers[q.id];
+    return a is List ? a : const [];
+  }
+
+  Future<void> _answer(Question q, Object value) async {
     if (_moving || _saving) return;
     HapticFeedback.selectionClick();
     setState(() {
@@ -178,14 +209,21 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                         ? Duration.zero
                         : const Duration(milliseconds: 240),
                     curve: Curves.easeOutCubic,
-                    child: _index == 0
+                    child: _index == 0 && widget.onClose == null
                         ? const SizedBox(height: 48)
                         : Padding(
                             padding: const EdgeInsets.only(right: 14),
                             child: IconButton(
-                              tooltip: 'Previous question',
-                              onPressed: _saving ? null : () => _go(_index - 1),
-                              icon: const Icon(Icons.arrow_back_rounded),
+                              tooltip:
+                                  _index == 0 ? 'Close' : 'Previous question',
+                              onPressed: _saving
+                                  ? null
+                                  : _index == 0
+                                      ? widget.onClose
+                                      : () => _go(_index - 1),
+                              icon: Icon(_index == 0
+                                  ? Icons.close_rounded
+                                  : Icons.arrow_back_rounded),
                               style: IconButton.styleFrom(
                                   fixedSize: const Size(48, 48),
                                   backgroundColor: Colors.white,
@@ -240,7 +278,8 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                         style: const TextStyle(
                             color: Bloom.error, fontWeight: FontWeight.w600))
                     : const Text(
-                        'Your answers shape your score, tasks and assistant.',
+                        "Google's Gemini AI reads these answers to write your "
+                        'tasks and chat replies.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 14, color: Bloom.muted)),
               ),
@@ -257,6 +296,12 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(q.text, textAlign: TextAlign.center, style: Bloom.title),
+              if (q.hint != null) ...[
+                const SizedBox(height: 8),
+                Text(q.hint!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 16, color: Bloom.muted)),
+              ],
               const SizedBox(height: 28),
               if (q.options.isEmpty)
                 _NumberInput(
@@ -270,18 +315,28 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: _option(q, o),
                   ),
+              if (q.many) ...[
+                const SizedBox(height: 14),
+                PressScale(
+                  child: FilledButton(
+                    onPressed: () => _answer(q, _picked(q)),
+                    child: Text(_picked(q).isEmpty ? 'None of these' : 'Next'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       );
 
   Widget _option(Question q, String option) {
-    final selected = _answers[q.id] == option;
+    final selected =
+        q.many ? _picked(q).contains(option) : _answers[q.id] == option;
     return Semantics(
       selected: selected,
       child: PressScale(
         child: FilledButton(
-          onPressed: () => _answer(q, option),
+          onPressed: () => q.many ? _toggle(q, option) : _answer(q, option),
           style: FilledButton.styleFrom(
             backgroundColor: selected ? Bloom.ink : Bloom.mist,
             foregroundColor: selected ? Colors.white : Bloom.ink,
@@ -307,7 +362,7 @@ class _NumberInput extends StatefulWidget {
 }
 
 class _NumberInputState extends State<_NumberInput> {
-  late double _value = widget.initial ?? widget.question.start;
+  late double _value = _snap(widget.initial ?? widget.question.start);
 
   double _snap(double v) {
     final q = widget.question;

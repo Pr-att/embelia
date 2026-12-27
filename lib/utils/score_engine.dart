@@ -4,114 +4,17 @@ import 'package:embelia/server/task_record.dart';
 
 export 'package:embelia/server/task_record.dart' show TaskRecord, TaskStatus;
 
-/// Pure scoring & gamification math. Static, side-effect free, and unit tested,
+/// Pure effort math: streaks, xp, coins and levels from completed tasks. Ticks
+/// are self-reported, so they never feed the health score. Static, side-effect free, and unit tested,
 /// mirroring `HealthScore`. All Firestore orchestration lives in the cubit.
 class ScoreEngine {
   ScoreEngine._();
 
-  /// Most a behavioural nudge can move the wellness score in either direction.
-  static const int maxAdherenceBonus = 8;
-
-  static const int _dayMs = 86400000;
-
-  // --- Wellness ------------------------------------------------------------
-
-  /// Behaviour-nudged wellness score in `[0, 100]`.
-  ///
-  /// `assessment + round(maxAdherenceBonus * (2*adherence - 1))`, clamped.
-  /// adherence 1.0 → +8, 0.5 → 0, 0.0 → -8. [adherence] is clamped to `[0, 1]`
-  /// first, so the nudge can never exceed ±[maxAdherenceBonus]; the assessment
-  /// always dominates.
-  static int wellnessScore(int assessment, double adherence) {
-    final adh = adherence.clamp(0.0, 1.0);
-    final bonus = (maxAdherenceBonus * (2 * adh - 1)).round();
-    return (assessment + bonus).clamp(0, 100);
-  }
-
-  /// [wellnessScore] over a task [history], but neutral (== assessment) when
-  /// nothing is scheduled in the window — no tasks must not be read as bad
-  /// adherence and penalise the score. Used by the UI ring.
-  static int wellnessFromHistory(
-    int assessment,
-    List<TaskRecord> history, {
-    required DateTime now,
-    int windowDays = 14,
-  }) {
-    final scheduled =
-        _scheduledCount(history, now: now, windowDays: windowDays);
-    if (scheduled == 0) return assessment.clamp(0, 100);
-    return wellnessScore(
-        assessment, adherence(history, now: now, windowDays: windowDays));
-  }
-
-  // --- Adherence -----------------------------------------------------------
-
-  /// Fraction of scheduled tasks completed on time over the trailing
-  /// [windowDays], in `[0, 1]`. Returns 0.0 when nothing was scheduled
-  /// (divide-by-zero guarded).
-  ///
-  /// A task is "scheduled in the window" once it is decided — completed (judged
-  /// at [TaskRecord.completedAt]), missed, or overdue-but-not-yet-swept (both
-  /// judged at [TaskRecord.dueAt]) — and that moment falls inside the window.
-  static double adherence(
-    List<TaskRecord> history, {
-    required DateTime now,
-    int windowDays = 14,
-  }) {
-    final nowMs = now.millisecondsSinceEpoch;
-    final windowStartMs = nowMs - windowDays * _dayMs;
-
-    var scheduled = 0;
-    var onTime = 0;
-    for (final t in history) {
-      if (!_isScheduledInWindow(t, nowMs, windowStartMs)) continue;
-      scheduled++;
-      if (t.status == TaskStatus.completed && _wasOnTime(t)) onTime++;
-    }
-    if (scheduled == 0) return 0.0;
-    return onTime / scheduled;
-  }
-
-  static int _scheduledCount(
-    List<TaskRecord> history, {
-    required DateTime now,
-    int windowDays = 14,
-  }) {
-    final nowMs = now.millisecondsSinceEpoch;
-    final windowStartMs = nowMs - windowDays * _dayMs;
-    var count = 0;
-    for (final t in history) {
-      if (_isScheduledInWindow(t, nowMs, windowStartMs)) count++;
-    }
-    return count;
-  }
-
-  /// Whether [t] counts toward adherence: it must be decided and its decision
-  /// moment must fall in `(windowStartMs, nowMs]`.
-  static bool _isScheduledInWindow(TaskRecord t, int nowMs, int windowStartMs) {
-    final int ref;
-    switch (t.status) {
-      case TaskStatus.completed:
-        ref = t.completedAt ?? t.dueAt;
-        break;
-      case TaskStatus.missed:
-        ref = t.dueAt;
-        break;
-      case TaskStatus.active:
-        // Only an overdue active task is "decided" (effectively missed until a
-        // sweep marks it); a future-due active task isn't scheduled yet.
-        if (t.dueAt >= nowMs) return false;
-        ref = t.dueAt;
-        break;
-    }
-    return ref > windowStartMs && ref <= nowMs;
-  }
-
-  static bool _wasOnTime(TaskRecord t) {
-    if (t.onTime != null) return t.onTime!;
-    final completedAt = t.completedAt;
-    return completedAt != null && completedAt <= t.dueAt;
-  }
+  /// Whether [t] was left undone on an earlier day. Today's overdue tasks can
+  /// still be finished late.
+  static bool isMissed(TaskRecord t, {required DateTime now}) =>
+      t.status == TaskStatus.active &&
+      t.dueAt < DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
 
   // --- Completion ----------------------------------------------------------
 

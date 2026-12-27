@@ -1,62 +1,104 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../localStorage/local_storage.dart';
+
+/// The reminders someone can turn on. Each fires daily at its [hours].
+enum Reminder {
+  checkIn('checkInReminder', 100, [9], 'Good morning',
+      'How did you sleep? Your check-in takes three taps.'),
+  water('waterReminder', 200, [9, 11, 13, 15, 17, 19, 21], 'Water break',
+      'Time for a glass of water');
+
+  const Reminder(this.key, this._firstId, this.hours, this._title, this._body);
+
+  /// Where its on/off setting is stored.
+  final String key;
+  final int _firstId;
+  final List<int> hours;
+  final String _title;
+  final String _body;
+
+  bool get isOn => LocalStorage.getBool(key) ?? false;
+}
 
 class NotificationServices {
-  final FlutterLocalNotificationsPlugin _flutterLocalNotificationsPlugin =
-      FlutterLocalNotificationsPlugin();
+  static final _plugin = FlutterLocalNotificationsPlugin();
 
-  final AndroidInitializationSettings _androidInitializationSettings =
-      const AndroidInitializationSettings('background');
-
-  // iOS requires its own settings object or initialize() throws
-  // "iOS settings must be set when targeting iOS platform". Defaults request
-  // alert/badge/sound permission on first launch.
-  final DarwinInitializationSettings _iosInitializationSettings =
-      const DarwinInitializationSettings();
-
-  Future initialiseNotification() async {
-    InitializationSettings initializationSettings = InitializationSettings(
-      android: _androidInitializationSettings,
-      iOS: _iosInitializationSettings,
+  /// Prepares notifications and sets the reminders that are on again. That
+  /// keeps their times right after a move or a clock change, and replaces the
+  /// old water reminder, which also rang at night.
+  Future<void> start() async {
+    // Permission is asked for when a reminder is turned on, not on launch.
+    await _plugin.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('background'),
+        iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false),
+      ),
     );
-
-    await _flutterLocalNotificationsPlugin.initialize(
-        settings: initializationSettings);
+    for (final r in Reminder.values) {
+      if (r.isOn) await _schedule(r);
+    }
   }
 
-  Future sendNotification(String title, String body) async {
-    NotificationDetails notificationDetails = const NotificationDetails(
-        android: AndroidNotificationDetails("channelId", "channelName",
-            importance: Importance.max,
-            priority: Priority.high,
-            showWhen: false,
-            icon: 'background'),
-        iOS: DarwinNotificationDetails());
-    await _flutterLocalNotificationsPlugin.show(
-        id: 0,
-        title: title,
-        body: body,
-        notificationDetails: notificationDetails);
+  /// Turns [reminder] on or off. Returns whether it is on afterwards, which it
+  /// is not if the user doesn't allow notifications.
+  Future<bool> set(Reminder reminder, bool on) async {
+    final allowed = on && await _allowed();
+    allowed ? await _schedule(reminder) : await _cancel(reminder);
+    await LocalStorage.setBool(reminder.key, allowed);
+    return allowed;
   }
 
-  Future scheduleNotification(String title, String body) async {
-    NotificationDetails notificationDetails = const NotificationDetails(
-        android: AndroidNotificationDetails("channelId", "channelName",
-            importance: Importance.max,
-            priority: Priority.high,
-            showWhen: false,
-            icon: 'background'),
-        iOS: DarwinNotificationDetails());
-    await _flutterLocalNotificationsPlugin.periodicallyShow(
-        id: 0,
-        title: title,
-        body: body,
-        repeatInterval: RepeatInterval.hourly,
-        notificationDetails: notificationDetails,
-        androidScheduleMode: AndroidScheduleMode.exact);
+  Future<bool> _allowed() async =>
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin>()
+          ?.requestPermissions(alert: true, badge: true, sound: true) ??
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission() ??
+      false;
+
+  Future<void> _cancel(Reminder r) async {
+    // The old hourly water reminder used id 0.
+    if (r == Reminder.water) await _plugin.cancel(id: 0);
+    for (var i = 0; i < r.hours.length; i++) {
+      await _plugin.cancel(id: r._firstId + i);
+    }
   }
 
-  Future cancelNotification() async {
-    await _flutterLocalNotificationsPlugin.cancelAll();
+  Future<void> _schedule(Reminder r) async {
+    await _cancel(r);
+    final now = DateTime.now();
+    for (final (i, hour) in r.hours.indexed) {
+      await _plugin.zonedSchedule(
+        id: r._firstId + i,
+        title: r._title,
+        body: r._body,
+        // ponytail: fixed in UTC, so a clock change shifts it by an hour until
+        // the app is next opened. Look up the phone's time zone if that matters.
+        scheduledDate: tz.TZDateTime.from(next(hour, now), tz.UTC),
+        matchDateTimeComponents: DateTimeComponents.time,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails('reminders', 'Reminders',
+              icon: 'background'),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    }
   }
 
+  /// The next time the clock shows [hour].
+  static DateTime next(int hour, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day, hour);
+    return today.isAfter(now)
+        ? today
+        : DateTime(now.year, now.month, now.day + 1, hour);
+  }
 }

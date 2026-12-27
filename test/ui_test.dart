@@ -6,18 +6,28 @@ import 'package:embelia/screens/chat_bot.dart';
 import 'package:embelia/screens/faq/faq.dart';
 import 'package:embelia/screens/faq/faq_provider_cubit.dart';
 import 'package:embelia/screens/homeScreen/home_view.dart';
+import 'package:embelia/screens/homeScreen/readings_sheet.dart';
+import 'package:embelia/screens/homeScreen/score_sheet.dart';
 import 'package:embelia/screens/homeScreen/settings_sheet.dart';
 import 'package:embelia/screens/user_health_profile.dart';
 import 'package:embelia/ui/add_task_sheet.dart';
 import 'package:embelia/ui/app_shell.dart';
 import 'package:embelia/ui/bloom.dart';
+import 'package:embelia/utils/check_ins.dart';
 import 'package:embelia/utils/faq_search.dart';
+import 'package:embelia/utils/health_score.dart';
+import 'package:embelia/utils/heart_score.dart';
+import 'package:embelia/utils/notification_service.dart';
 import 'package:embelia/utils/score_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+
+import 'check_ins_test.dart' show checkIns;
+import 'health_score_test.dart' show healthy;
+import 'heart_score_test.dart' show person;
 
 final _now = DateTime.now().millisecondsSinceEpoch;
 const _hour = 3600000;
@@ -42,10 +52,38 @@ final _tasks = [
       status: TaskStatus.completed, onTime: true),
   _task('e', 'Cook dinner at home', -1,
       status: TaskStatus.completed, onTime: false),
+  _task('f', 'Call a friend', -30, status: TaskStatus.missed),
 ];
 
 final _data = UserDataFirebaseLoaded(
-    healthScore: 78,
+    health: HealthScore.from(healthy),
+    totalTask: 5,
+    streak: 6,
+    longestStreak: 9,
+    prizeMoney: 240,
+    xp: 860,
+    taskName: '',
+    isTaskComplete: false,
+    time: null,
+    currentTime: null);
+
+UserDataFirebaseLoaded _checkedIn(int days) => UserDataFirebaseLoaded(
+    health: HealthScore.from(healthy),
+    checkIns: CheckIns.from(checkIns(DateTime.now(), [
+      for (var i = 0; i < days; i++) (i.isEven ? 8 : 5, 30, i.isEven ? 5 : 2)
+    ])),
+    totalTask: 5,
+    streak: 6,
+    longestStreak: 9,
+    prizeMoney: 240,
+    xp: 860,
+    taskName: '',
+    isTaskComplete: false,
+    time: null,
+    currentTime: null);
+
+final _oldProfile = UserDataFirebaseLoaded(
+    health: null,
     totalTask: 5,
     streak: 6,
     longestStreak: 9,
@@ -60,7 +98,8 @@ Widget home(
         {UserDataFirebaseLoaded? data,
         List<TaskRecord>? tasks,
         bool failed = false,
-        Future<void> Function(String)? onComplete}) =>
+        Future<void> Function(String)? onComplete,
+        Future<void> Function(CheckIn)? onCheckIn}) =>
     HomeView(
         name: 'Alex',
         data: data,
@@ -71,7 +110,10 @@ Widget home(
         onComplete: onComplete ?? (_) async {},
         onAddRecommended: (_) async {},
         onAddTask: () {},
-        onProfile: () {});
+        onProfile: () {},
+        onScore: () {},
+        onCheckIn: onCheckIn ?? (_) async {},
+        onRemind: () {});
 
 Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
     SignInView(
@@ -109,6 +151,12 @@ Widget inShell(int index, Widget child) => Scaffold(
     bottomNavigationBar:
         BloomNavBar(index: index, onSelect: (_) {}, onAdd: () {}));
 
+Widget score(Map<String, dynamic> answers) => sheet(ScoreView(
+    score: HealthScore.from(answers)!,
+    heart: HeartScore.from(answers),
+    onUpdate: () {},
+    onReadings: () {}));
+
 Widget sheet(Widget child) =>
     Scaffold(body: Align(alignment: Alignment.bottomCenter, child: child));
 
@@ -122,6 +170,24 @@ final screens = <String, Widget Function()>{
       onSignUp: (_, __, ___) {},
       onGoogle: () {}),
   'home': () => inShell(0, home(data: _data, tasks: _tasks)),
+  'home_first_check_in': () =>
+      inShell(0, home(data: _checkedIn(1), tasks: _tasks)),
+  'home_week': () => inShell(0, home(data: _checkedIn(20), tasks: _tasks)),
+  'home_no_score': () => inShell(0, home(data: _oldProfile, tasks: _tasks)),
+  'score': () => score({
+        ...person,
+        'Avg. Hours of Sleep': '5.5',
+        'Weekly Activity Minutes': '60',
+        'Smoking Habits': 'Quit under a year ago',
+        'Weight': '90',
+      }),
+  'score_measured': () => score({
+        ...person,
+        HeartScore.field: {'systolic': 190, 'diastolic': 95},
+      }),
+  'score_too_young': () => score({...person, 'Age': '18'}),
+  'readings': () =>
+      sheet(ReadingsForm(initial: const {}, onSave: (_) async {})),
   'home_loading': () => inShell(0, home()),
   'home_failed': () => inShell(0, home(failed: true)),
   'home_empty': () => inShell(0, home(data: _data, tasks: const [])),
@@ -137,9 +203,9 @@ final screens = <String, Widget Function()>{
   'settings': () => sheet(SettingsView(
       name: 'Alex',
       email: 'alex@example.com',
-      reminder: true,
+      reminders: const {Reminder.water: true},
       signingOut: false,
-      onReminder: (on) async => on,
+      onReminder: (_, on) async => on,
       onSignOut: () {})),
 };
 
@@ -219,10 +285,33 @@ void main() {
     expect(tester.getSize(find.byType(TaskRow).first).height, greaterThan(60));
   });
 
+  testWidgets('a check-in takes three taps and says when saving fails',
+      (tester) async {
+    phone(tester, const Size(390, 844));
+    final saved = <CheckIn>[];
+    await tester.pumpWidget(app(inShell(
+        0,
+        home(
+            data: _data,
+            tasks: _tasks,
+            onCheckIn: (c) async {
+              saved.add(c);
+              throw 'offline';
+            }))));
+    for (final label in ['7', '30', 'Good']) {
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, label));
+    }
+    await settle(tester);
+    expect(saved, [(sleep: 7.0, minutes: 30, mood: 4)]);
+    expect(find.textContaining("couldn't save"), findsOneWidget);
+    expect(find.text('How many hours did you sleep?'), findsOneWidget);
+  });
+
   testWidgets('rows keep their state when a task above them goes away', (
     tester,
   ) async {
-    phone(tester, const Size(390, 844));
+    phone(tester, const Size(390, 1200));
     State row(String name) => tester.state(
           find.ancestor(of: find.text(name), matching: find.byType(TaskRow)),
         );
@@ -320,14 +409,45 @@ void main() {
     for (final q in questions) {
       await settle(tester);
       final button = find.widgetWithText(
-          FilledButton, q.options.isEmpty ? 'Next' : q.options.first);
+          FilledButton,
+          q.many
+              ? 'None of these'
+              : q.options.isEmpty
+                  ? 'Next'
+                  : q.options.first);
       await tester.ensureVisible(button);
       await tester.tap(button);
     }
     await settle(tester);
     expect(result!.keys, questions.map((q) => q.id));
     expect(result!['Age'], '25');
-    expect(result!['Occupation'], 'Office Job');
+    expect(HealthScore.from(result!), isNotNull);
+    expect(HeartScore.from(result!), isNotNull);
+  });
+
+  testWidgets('several conditions can be picked and unpicked', (tester) async {
+    phone(tester, const Size(390, 844));
+    Map<String, dynamic>? result;
+    await tester.pumpWidget(app(HealthQuestionnaire(initial: const {
+      HeartScore.conditionsField: ['Diabetes', 'Prediabetes']
+    }, onFinish: (a) async => result = a)));
+    for (final q in questions) {
+      await settle(tester);
+      if (q.many) {
+        for (final o in ['Prediabetes', 'High cholesterol']) {
+          await tester.ensureVisible(find.text(o));
+          await tester.tap(find.text(o));
+          await settle(tester);
+        }
+      }
+      final button = find.widgetWithText(
+          FilledButton, q.many || q.options.isEmpty ? 'Next' : q.options.first);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+    }
+    await settle(tester);
+    expect(
+        result![HeartScore.conditionsField], ['High cholesterol', 'Diabetes']);
   });
 
   testWidgets('chat sends trimmed text and ignores blanks', (tester) async {
@@ -341,6 +461,62 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await settle(tester);
     expect(sent, ['hello']);
+  });
+
+  testWidgets('a tall sheet stays below the status bar', (tester) async {
+    phone(tester, const Size(390, 700));
+    await tester.pumpWidget(app(Builder(
+      builder: (context) => TextButton(
+        onPressed: () =>
+            showScoreSheet(context, person, onSaveReadings: (_) async {}),
+        child: const Text('open'),
+      ),
+    )));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    // The phone's top padding is 47.
+    expect(tester.getTopLeft(find.byType(BottomSheet)).dy,
+        greaterThanOrEqualTo(47));
+  });
+
+  testWidgets('test results are checked, saved and shown in the score', (
+    tester,
+  ) async {
+    phone(tester, const Size(390, 844));
+    final saved = <Map<String, dynamic>>[];
+    await tester.pumpWidget(app(Builder(
+      builder: (context) => TextButton(
+        onPressed: () => showScoreSheet(context, person,
+            onSaveReadings: (r) async => saved.add(r)),
+        child: const Text('open'),
+      ),
+    )));
+    Future<void> press(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await press('open');
+    expect(find.text('Estimate'), findsOneWidget);
+    await press('Add my test results');
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '118');
+    await press('Save');
+    expect(find.text('Add both numbers'), findsOneWidget);
+    await tester.enterText(fields.at(1), '76');
+    await tester.enterText(fields.at(4), '56'); // Meant 5.6.
+    await press('Save');
+    expect(saved, isEmpty);
+    await tester.enterText(fields.at(4), '5,6');
+    await press('Save');
+    expect(saved.single['systolic'], 118);
+    expect(saved.single['hba1c'], 5.6);
+    expect(find.text('Update my test results'), findsOneWidget);
+    expect(
+        find.textContaining('Your test results: blood pressure, blood sugar'),
+        findsOneWidget);
   });
 
   test('the first screen is known before navigating', () async {

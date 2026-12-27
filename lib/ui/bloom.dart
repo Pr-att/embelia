@@ -115,6 +115,18 @@ abstract final class Bloom {
 bool reduceMotion(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context);
 
+/// Opens a bottom sheet above the tab bar. However tall it gets, it stops below
+/// the status bar and camera cutout.
+Future<void> showBloomSheet(BuildContext context, WidgetBuilder builder) =>
+    showModalBottomSheet(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: builder,
+    );
+
 /// Side padding that also keeps content readable on tablets and desktop.
 double gutter(BuildContext context) =>
     math.max(20, (MediaQuery.sizeOf(context).width - 600) / 2);

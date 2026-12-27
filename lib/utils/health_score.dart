@@ -1,103 +1,122 @@
-/// On-device reimplementation of the health-score model that previously ran as
-/// a Flask + scikit-learn service on AWS (see `Health/app.py`, `Health/main.py`).
+import 'check_ins.dart';
+
+/// A 0–100 score for everyday health habits, and the reasons behind it.
 ///
-/// The original RandomForestRegressor was trained only to approximate a
-/// deterministic weighted-sum formula. That formula reproduces every one of the
-/// 15,000 training scores with zero error, so we compute it directly here — no
-/// server, no model file, no network. Fully offline and instant.
+/// Uses the published points of the American Heart Association's Life's
+/// Essential 8 for sleep, activity, nicotine and BMI. The total is the plain
+/// average of the parts, as in the original.
+/// https://odphp.health.gov/healthypeople/objectives-and-data/browse-objectives/heart-disease-and-stroke/improve-cardiovascular-health-adults-hds-01/data-methodology
+///
+/// Where this differs from the original, on purpose:
+///  * Blood pressure, cholesterol and blood sugar are left out: they need a test.
+///  * Diet is one question (fruit and vegetables against the WHO's five a day)
+///    instead of a full dietary recall.
+///  * Being underweight loses points. The original only looks at high BMI.
+///
+/// Age, illness, mental health, family history and job never change the score,
+/// and neither do completed tasks. It moves only when these habits do.
+///
+/// Sleep and activity come from the last week of daily check-ins when there are
+/// enough of them, and from the questionnaire otherwise.
 class HealthScore {
-  HealthScore._();
+  const HealthScore(this.parts);
+  final List<ScorePart> parts;
 
-  // Min/max of the raw weighted sum across the original 15k-row training set,
-  // used to scale the result into 0–100 (matches Health/app.py exactly).
-  static const double _rawMin = -1.507256477198491;
-  static const double _rawMax = 0.7625295526902962;
+  int get total =>
+      (parts.fold(0, (sum, p) => sum + p.points) / parts.length).round();
 
-  // Per-feature weights, copied verbatim from Health/app.py. Categorical keys
-  // are `<Question>_<Answer>`; any answer not present here contributes 0.
-  static const Map<String, double> _weights = {
-    'Age': -0.1,
-    'BMI': -0.1,
-    'Avg. Hours of Sleep': 0.2,
-    'Physical Activity Hours': 0.2,
-    'Medical Conditions': -0.2,
-    'Allergies': -0.05,
-    'Screen Time': -0.1,
-    'Diet_Vegan': 0.05,
-    'Diet_Vegetarian': 0.05,
-    'Exercise Routine_Irregular': -0.05,
-    'Exercise Routine_Regular': 0.2,
-    'Exercise Routine_Sedentary': -0.2,
-    'Smoking Habits_Smoker': -0.2,
-    'Smoking Habits_Non-Smoker': 0.1,
-    'Alcohol Consumption_Low': 0.05,
-    'Alcohol Consumption_Non-Drinker': 0.05,
-    'Recreational Drug Use_Recreational': -0.1,
-    'Recreational Drug Use_Yes': -0.2,
-    'Stress Management_Good': 0.2,
-    'Stress Management_Poor': -0.2,
-    'Mental Health History_Depression': -0.2,
-    'Mental Health History_History': -0.1,
-    'Mental Health History_Stable': 0.1,
-    'Family History_No': 0.05,
-    'Family History_Yes': -0.05,
-    'Sleep Schedule_Irregular': -0.1,
-    'Sleep Schedule_Night Owl': -0.05,
-    'Sleep Schedule_Regular': 0.1,
-    'Occupation_Healthcare Professional': -0.1,
-    'Occupation_Manual Labor': -0.05,
-    'Occupation_Student': -0.05,
+  static const smoking = {
+    'Never smoked': 100,
+    'Quit over 5 years ago': 75,
+    // The page above leaves this one blank; 50 is from the original paper.
+    'Quit 1 to 5 years ago': 50,
+    'Quit under a year ago': 25,
+    'I vape': 25,
+    'I smoke': 0,
   };
 
-  static double _num(dynamic v) => double.tryParse('$v') ?? 0.0;
-
-  /// Min-max normalize [v] into [0, 1] (clamped), matching app.py's scaler.
-  static double _norm(double v, double min, double max) =>
-      ((v - min) / (max - min)).clamp(0.0, 1.0);
-
-  static double _w(String key) => _weights[key] ?? 0.0;
-
-  /// Computes a 0–100 health score from the questionnaire answers in [data]
-  /// (the same map the questionnaire collects, e.g. {"Age": "20", ...}).
-  static double calculate(Map<String, dynamic> data) {
-    final height = _num(data['Height']);
-    final weight = _num(data['Weight']);
-    final bmi =
-        height > 0 ? weight / ((height / 100) * (height / 100)) : 0.0;
-
-    var raw = 0.0;
-    // Normalized numeric features.
-    raw += _norm(_num(data['Age']), 18, 80) * _w('Age');
-    raw += _norm(bmi, 10, 76.530612244898) * _w('BMI');
-    raw += _norm(_num(data['Avg. Hours of Sleep']), 4, 12) *
-        _w('Avg. Hours of Sleep');
-    raw += _norm(_num(data['Physical Activity Hours']), 0, 5) *
-        _w('Physical Activity Hours');
-    raw += _norm(_num(data['Screen Time']), 1, 10) * _w('Screen Time');
-
-    // Binary features (Yes/No).
-    raw += (data['Medical Conditions'] == 'Yes' ? 1.0 : 0.0) *
-        _w('Medical Conditions');
-    raw += (data['Allergies'] == 'Yes' ? 1.0 : 0.0) * _w('Allergies');
-
-    // One-hot categorical features.
-    for (final q in const [
-      'Diet',
-      'Exercise Routine',
-      'Smoking Habits',
-      'Alcohol Consumption',
-      'Recreational Drug Use',
-      'Stress Management',
-      'Mental Health History',
-      'Family History',
-      'Sleep Schedule',
-      'Occupation',
-    ]) {
-      final answer = data[q];
-      if (answer is String) raw += _w('${q}_$answer');
+  /// Scores the questionnaire [answers]. Null when an answer is missing, such
+  /// as in profiles from before this score existed: no number beats a made-up
+  /// one.
+  static HealthScore? from(Map<String, dynamic> answers, {DateTime? now}) {
+    double? number(String id) => double.tryParse('${answers[id]}');
+    final week = CheckIns.from(answers).week(now ?? DateTime.now());
+    final source = week == null ? '' : ', from your check-ins';
+    final sleep = week?.sleep ?? number('Avg. Hours of Sleep');
+    final minutes =
+        week?.minutes.toDouble() ?? number('Weekly Activity Minutes');
+    final portions = number('Fruit and Vegetables');
+    final height = number('Height');
+    final weight = number('Weight');
+    final smokes = answers['Smoking Habits'];
+    final smokingPoints = smoking[smokes];
+    if (sleep == null ||
+        minutes == null ||
+        portions == null ||
+        height == null ||
+        height <= 0 ||
+        weight == null ||
+        smokingPoints == null) {
+      return null;
     }
+    final bmi = weight / (height * height / 10000);
 
-    final score = (raw - _rawMin) / (_rawMax - _rawMin) * 100;
-    return score.clamp(0.0, 100.0);
+    return HealthScore([
+      ScorePart('Sleep', '${_trim(sleep)} hours a night$source', _sleep(sleep),
+          'Aim for 7 to 9 hours.'),
+      ScorePart('Activity', '${_trim(minutes)} minutes a week$source',
+          _activity(minutes), 'Aim for 150 minutes a week.'),
+      ScorePart('Smoking', '$smokes', smokingPoints,
+          'Your points rise the longer you stay smoke-free.'),
+      ScorePart('Fruit and veg', '${_trim(portions)} portions a day',
+          (portions / 5 * 100).clamp(0, 100).round(), 'Aim for 5 portions.'),
+      ScorePart('Weight', 'BMI ${bmi.toStringAsFixed(1)}', _bmi(bmi),
+          'A doctor can help you find a healthy weight.'),
+    ]);
   }
+
+  static int _sleep(double hours) => switch (hours) {
+        < 4 => 0,
+        < 5 => 20,
+        < 6 => 40,
+        < 7 => 70,
+        < 9 => 100,
+        < 10 => 90,
+        _ => 40,
+      };
+
+  static int _activity(double minutes) => switch (minutes) {
+        <= 0 => 0,
+        < 30 => 20,
+        < 60 => 40,
+        < 90 => 60,
+        < 120 => 80,
+        < 150 => 90,
+        _ => 100,
+      };
+
+  static int _bmi(double bmi) => switch (bmi) {
+        // Ours: the WHO's grades of thinness.
+        < 16 => 0,
+        < 17 => 30,
+        < 18.5 => 70,
+        // Published points.
+        < 25 => 100,
+        < 30 => 70,
+        < 35 => 30,
+        < 40 => 15,
+        _ => 0,
+      };
+
+  static String _trim(double v) => v % 1 == 0 ? '${v.toInt()}' : '$v';
+}
+
+/// One habit's share of the score: what the user [answer]ed, the [points] it
+/// earned out of 100, and what would raise it.
+class ScorePart {
+  const ScorePart(this.name, this.answer, this.points, this.tip);
+  final String name;
+  final String answer;
+  final int points;
+  final String tip;
 }
