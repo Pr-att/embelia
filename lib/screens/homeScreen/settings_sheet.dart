@@ -9,12 +9,9 @@ import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import 'auth_cubit.dart';
 
-Future<void> showSettingsSheet(BuildContext context) => showModalBottomSheet(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 600),
-      builder: (context) => BlocBuilder<AuthCubit, AuthState>(
+Future<void> showSettingsSheet(BuildContext context) => showBloomSheet(
+      context,
+      (context) => BlocBuilder<AuthCubit, AuthState>(
         builder: (context, state) => SettingsView(
           name: UserAuth.displayName,
           email: '${UserAuth().userEmail ?? ''}',
@@ -76,10 +73,10 @@ class _SettingsViewState extends State<SettingsView> {
   late bool _reminder = widget.reminder;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+        child: SafeArea(
+          top: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,

@@ -4,6 +4,7 @@ import 'package:bloc/bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/authentication/user_auth.dart';
 import 'package:embelia/geminiAI/secrets.dart';
+import 'package:embelia/utils/health_score.dart';
 import 'package:flutter/material.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -200,21 +201,16 @@ markdown, code fences, comments or other text:
       final allergies = value.data()!['Allergies'];
       final avgHoursOfSleep = value.data()!['Avg. Hours of Sleep'];
       final diet = value.data()!['Diet'];
-      final exerciseRoutine = value.data()!['Exercise Routine'];
+      final health = HealthScore.from(value.data()!);
       final familyHistory = value.data()!['Family History'];
       final gender = value.data()!['Gender'];
       final height = value.data()!['Height'];
       final medicalConditions = value.data()!['Medical Conditions'];
       final mentalHealthHistory = value.data()!['Mental Health History'];
-      final physicalActivityHours = value.data()!['Physical Activity Hours'];
       final recreationalDrugUse = value.data()!['Recreational Drug Use'];
       final smokingHabits = value.data()!['Smoking Habits'];
       final stressManagement = value.data()!['Stress Management'];
       final weight = value.data()!['Weight'];
-      // assessmentScore is the profile score's source of truth; fall back to
-      // legacy healthScore for any not-yet-migrated doc.
-      final healthScore =
-          value.data()!['assessmentScore'] ?? value.data()!['healthScore'];
       final name = value.data()!['name'];
       userData.addAll({
         "age": "$age years",
@@ -222,18 +218,21 @@ markdown, code fences, comments or other text:
         "allergies": allergies,
         "avgHoursOfSleep": avgHoursOfSleep,
         "diet": diet,
-        "exerciseRoutine": exerciseRoutine,
         "familyHistory": familyHistory,
         "gender": gender,
         "height": "$height cm",
         "medicalConditions": medicalConditions,
         "mentalHealthHistory": mentalHealthHistory,
-        "physicalActivityHours": physicalActivityHours,
+        "weeklyActivityMinutes": value.data()!['Weekly Activity Minutes'],
+        "fruitAndVegPortions": value.data()!['Fruit and Vegetables'],
         "recreationalDrugUse": recreationalDrugUse,
         "smokingHabits": smokingHabits,
         "stressManagement": stressManagement,
         "weight": weight,
-        "healthScore": "$healthScore %",
+        if (health != null)
+          "habitScoresOutOf100": {
+            for (final p in health.parts) p.name: p.points
+          },
         "name": name
       });
     });

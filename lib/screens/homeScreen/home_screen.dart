@@ -15,6 +15,7 @@ import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import '../../utils/score_engine.dart';
 import 'home_view.dart';
+import 'score_sheet.dart';
 import 'settings_sheet.dart';
 
 /// Loads the signed-in user's data and hands it to [HomeView].
@@ -51,9 +52,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     NotificationServices().initialiseNotification();
     _load();
-    // Keeps the "min left" labels honest.
-    _minute = Timer.periodic(
-        const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
+    // Keeps the "min left" labels honest, and starts the new day (missed tasks,
+    // lapsed streak, fresh tasks) if the app stays open past midnight.
+    var day = DateTime.now().day;
+    _minute = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      if (day == DateTime.now().day) return;
+      day = DateTime.now().day;
+      _load();
+    });
   }
 
   Future<void> _load() async {
@@ -153,6 +161,12 @@ class _HomeScreenState extends State<HomeScreen> {
           onAddRecommended: (r) => addTask(_cubit, r.name, r.hours),
           onAddTask: () => showAddTaskSheet(context),
           onProfile: () => showSettingsSheet(context),
+          onScore: () {
+            final health = _data?.health;
+            health == null
+                ? context.pushNamed(MyAppRouteConstants.userHeathProfile)
+                : showScoreSheet(context, health);
+          },
         ),
       );
 }

@@ -6,18 +6,22 @@ import 'package:embelia/screens/chat_bot.dart';
 import 'package:embelia/screens/faq/faq.dart';
 import 'package:embelia/screens/faq/faq_provider_cubit.dart';
 import 'package:embelia/screens/homeScreen/home_view.dart';
+import 'package:embelia/screens/homeScreen/score_sheet.dart';
 import 'package:embelia/screens/homeScreen/settings_sheet.dart';
 import 'package:embelia/screens/user_health_profile.dart';
 import 'package:embelia/ui/add_task_sheet.dart';
 import 'package:embelia/ui/app_shell.dart';
 import 'package:embelia/ui/bloom.dart';
 import 'package:embelia/utils/faq_search.dart';
+import 'package:embelia/utils/health_score.dart';
 import 'package:embelia/utils/score_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+
+import 'health_score_test.dart' show healthy;
 
 final _now = DateTime.now().millisecondsSinceEpoch;
 const _hour = 3600000;
@@ -42,10 +46,23 @@ final _tasks = [
       status: TaskStatus.completed, onTime: true),
   _task('e', 'Cook dinner at home', -1,
       status: TaskStatus.completed, onTime: false),
+  _task('f', 'Call a friend', -30, status: TaskStatus.missed),
 ];
 
 final _data = UserDataFirebaseLoaded(
-    healthScore: 78,
+    health: HealthScore.from(healthy),
+    totalTask: 5,
+    streak: 6,
+    longestStreak: 9,
+    prizeMoney: 240,
+    xp: 860,
+    taskName: '',
+    isTaskComplete: false,
+    time: null,
+    currentTime: null);
+
+final _oldProfile = UserDataFirebaseLoaded(
+    health: null,
     totalTask: 5,
     streak: 6,
     longestStreak: 9,
@@ -71,7 +88,8 @@ Widget home(
         onComplete: onComplete ?? (_) async {},
         onAddRecommended: (_) async {},
         onAddTask: () {},
-        onProfile: () {});
+        onProfile: () {},
+        onScore: () {});
 
 Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
     SignInView(
@@ -122,6 +140,16 @@ final screens = <String, Widget Function()>{
       onSignUp: (_, __, ___) {},
       onGoogle: () {}),
   'home': () => inShell(0, home(data: _data, tasks: _tasks)),
+  'home_no_score': () => inShell(0, home(data: _oldProfile, tasks: _tasks)),
+  'score': () => sheet(ScoreView(
+      score: HealthScore.from({
+        ...healthy,
+        'Avg. Hours of Sleep': '5.5',
+        'Weekly Activity Minutes': '60',
+        'Smoking Habits': 'Quit under a year ago',
+        'Weight': '90',
+      })!,
+      onUpdate: () {})),
   'home_loading': () => inShell(0, home()),
   'home_failed': () => inShell(0, home(failed: true)),
   'home_empty': () => inShell(0, home(data: _data, tasks: const [])),
@@ -327,7 +355,7 @@ void main() {
     await settle(tester);
     expect(result!.keys, questions.map((q) => q.id));
     expect(result!['Age'], '25');
-    expect(result!['Occupation'], 'Office Job');
+    expect(HealthScore.from(result!), isNotNull);
   });
 
   testWidgets('chat sends trimmed text and ignores blanks', (tester) async {
@@ -341,6 +369,21 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await settle(tester);
     expect(sent, ['hello']);
+  });
+
+  testWidgets('a tall sheet stays below the status bar', (tester) async {
+    phone(tester, const Size(390, 700));
+    await tester.pumpWidget(app(Builder(
+      builder: (context) => TextButton(
+        onPressed: () => showScoreSheet(context, HealthScore.from(healthy)!),
+        child: const Text('open'),
+      ),
+    )));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    // The phone's top padding is 47.
+    expect(tester.getTopLeft(find.byType(BottomSheet)).dy,
+        greaterThanOrEqualTo(47));
   });
 
   test('the first screen is known before navigating', () async {

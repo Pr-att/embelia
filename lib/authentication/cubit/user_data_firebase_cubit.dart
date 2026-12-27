@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:meta/meta.dart';
 
 import '../../utils/constants.dart';
+import '../../utils/health_score.dart';
 import '../../utils/score_engine.dart';
 import '../user_auth.dart';
 import '../user_data_schema.dart';
@@ -14,7 +15,12 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
 
   final data = FirebaseFirestore.instance.collection('users');
 
-  int healthScore = 0;
+  /// The user's stored record, including their questionnaire answers.
+  Map<String, dynamic> answers = {};
+
+  /// Always worked out from [answers], so it can't drift from them.
+  HealthScore? get health => HealthScore.from(answers);
+
   int totalTask = 0;
   int streak = 0;
   int prizeMoney = 0;
@@ -63,15 +69,15 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
   Future<bool> doesUserHealthProfileExist() async {
     final snapshot = await data.doc(UserAuth().userEmail).get();
     if (!snapshot.exists) await createUserData();
+    answers = snapshot.data() ?? {};
     final ready = snapshot.data()?['healthProfileCreated'] == true;
     await UserAuth.setProfileReady(ready);
     return ready;
   }
 
-  /// Generate 3 fresh Gemini recommended tasks whenever the user has no tasks
-  /// (and a health profile exists, since the prompt is derived from it). Never
-  /// calls Gemini while they still have tasks, and re-fires if they later clear
-  /// them all.
+  /// Files unfinished tasks from earlier days as missed, then says whether the
+  /// user needs fresh Gemini tasks: they have a health profile and nothing
+  /// active. Without the filing, one ignored task would block new ones forever.
   Future<bool> shouldGenerateRecommendedTasks() async {
     final snapshot = await data.doc(UserAuth().userEmail).get();
     if (!snapshot.exists) return false;
@@ -81,9 +87,22 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     // legacy docs still count) — the per-user task collection is small.
     final tasks =
         await data.doc(UserAuth().userEmail).collection('totalTask').get();
-    final hasActive = tasks.docs
-        .any((d) => TaskRecord.fromMap(d.data()).status == TaskStatus.active);
-    return !hasActive;
+    final now = DateTime.now();
+    final batch = FirebaseFirestore.instance.batch();
+    var active = 0;
+    var missed = 0;
+    for (final d in tasks.docs) {
+      final task = TaskRecord.fromMap(d.data());
+      if (ScoreEngine.isMissed(task, now: now)) {
+        // ponytail: one batch holds 500 writes; split it if anyone gets there.
+        batch.update(d.reference, {'status': TaskStatus.missed.value});
+        missed++;
+      } else if (task.status == TaskStatus.active) {
+        active++;
+      }
+    }
+    if (missed > 0) await batch.commit();
+    return active == 0;
   }
 
   Future init() async {
@@ -98,7 +117,8 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
 
   Future createUserData() async {
     // This cubit outlives a sign-out, so drop the previous user's totals.
-    healthScore = totalTask = streak = prizeMoney = xp = 0;
+    answers = {};
+    totalTask = streak = prizeMoney = xp = 0;
     currentStreak = longestStreak = 0;
     lastActiveDate = null;
     final userData = UserDataSchema(
@@ -123,17 +143,20 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     // coins/xp/streaks at 0, and derives the new gamification fields from the
     // legacy values for pre-migration docs.
     final s = UserDataSchema.fromMap(map ?? const <String, dynamic>{});
-    // assessmentScore is the source of truth for the profile score (legacy
-    // healthScore is read only as a fallback for un-migrated docs).
-    healthScore = s.assessmentScore;
+    answers = map ?? {};
     totalTask = s.totalTask;
     prizeMoney = s.prizeMoney;
     xp = s.xp;
-    currentStreak = s.currentStreak;
+    // A streak that lapsed while the app was closed ends now, not at the next
+    // completed task.
+    currentStreak = ScoreEngine.streakAfterGap(
+        current: s.currentStreak,
+        lastActiveDate: s.lastActiveDate,
+        now: DateTime.now());
     longestStreak = s.longestStreak;
     lastActiveDate = s.lastActiveDate;
     // The displayed streak is now the day-based currentStreak.
-    streak = s.currentStreak;
+    streak = currentStreak;
 
     // Lazy, non-destructive migration: users created before the gamification
     // fields existed get them initialized (derived from their legacy values) on
@@ -234,7 +257,6 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
         // awarding it (which the idempotency guard would then block from retry).
         // Coins/xp only grow → FieldValue.increment avoids the read-modify-write
         // counter race; streak values are computed, so written directly.
-        // healthScore is intentionally untouched — it's a profile-only assessment.
         // dueAt is persisted so a legacy doc that never stored one is correct for
         // history.
         final batch = FirebaseFirestore.instance.batch();
@@ -341,7 +363,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     int? leveledUpTo,
   }) =>
       UserDataFirebaseLoaded(
-        healthScore: healthScore,
+        health: health,
         totalTask: totalTask,
         streak: streak,
         longestStreak: longestStreak,

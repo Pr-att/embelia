@@ -20,7 +20,8 @@ class HomeView extends StatefulWidget {
       required this.onComplete,
       required this.onAddRecommended,
       required this.onAddTask,
-      required this.onProfile});
+      required this.onProfile,
+      required this.onScore});
 
   final String name;
   final UserDataFirebaseLoaded? data;
@@ -32,6 +33,9 @@ class HomeView extends StatefulWidget {
   final Future<void> Function(Recommendation) onAddRecommended;
   final VoidCallback onAddTask;
   final VoidCallback onProfile;
+
+  /// Explains the score, or asks the questions it needs.
+  final VoidCallback onScore;
 
   @override
   State<HomeView> createState() => _HomeViewState();
@@ -65,11 +69,7 @@ class _HomeViewState extends State<HomeView> {
 
   Widget _header() {
     final data = widget.data;
-    final assessment = data?.healthScore ?? 0;
-    final wellness = data == null
-        ? 0
-        : ScoreEngine.wellnessFromHistory(assessment, widget.tasks ?? const [],
-            now: DateTime.now());
+    final score = data?.health?.total;
     final xp = data?.xp;
     final level = xp == null ? null : ScoreEngine.levelForXp(xp);
     return BlockHeader(
@@ -97,14 +97,21 @@ class _HomeViewState extends State<HomeView> {
           final size = (box.maxWidth * 0.68).clamp(0.0, 280.0);
           return Row(children: [
             Semantics(
-              label: data == null
-                  ? 'Wellness score loading'
-                  : 'Wellness $wellness out of 100',
+              label: score != null
+                  ? 'Health score $score out of 100'
+                  : data == null
+                      ? 'Health score loading'
+                      : 'No health score yet',
               excludeSemantics: true,
               child: Flower(
                 size: size,
-                petals: wellness / 10,
-                centre: (v) => Text(data == null ? '' : '${(v * 10).round()}',
+                petals: (score ?? 0) / 10,
+                centre: (v) => Text(
+                    score != null
+                        ? '${(v * 10).round()}'
+                        : data == null
+                            ? ''
+                            : '?',
                     textScaler: TextScaler.noScaling,
                     style: TextStyle(
                         fontSize: size * 0.15,
@@ -118,6 +125,10 @@ class _HomeViewState extends State<HomeView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  const Text('Effort',
+                      style:
+                          TextStyle(fontSize: 15, fontStyle: FontStyle.italic)),
+                  const SizedBox(height: 8),
                   _Stat('Streak', data?.streak,
                       unit: data?.streak == 1 ? ' day' : ' days',
                       note: data == null ? '' : 'Best ${data.longestStreak}'),
@@ -133,17 +144,29 @@ class _HomeViewState extends State<HomeView> {
             ),
           ]);
         }),
-        Padding(
-          padding: const EdgeInsets.only(top: 12, bottom: 22),
-          child: Text(
-            data != null
-                ? 'Wellness, from a profile score of $assessment'
-                : widget.failed
-                    ? "Couldn't check in just now"
-                    : 'Checking in on your day',
-            style: const TextStyle(fontSize: 15, fontStyle: FontStyle.italic),
-          ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                score != null
+                    ? 'Health score, from your habits'
+                    : data != null
+                        ? 'Answer a few new questions to get your health score'
+                        : widget.failed
+                            ? "Couldn't check in just now"
+                            : 'Checking in on your day',
+                style:
+                    const TextStyle(fontSize: 15, fontStyle: FontStyle.italic),
+              ),
+            ),
+            if (data != null)
+              TextButton(
+                  onPressed: widget.onScore,
+                  child: Text(score != null ? 'See why' : 'Answer')),
+          ]),
         ),
+        const SizedBox(height: 8),
       ]),
     );
   }
@@ -208,13 +231,12 @@ class _HomeViewState extends State<HomeView> {
           ),
         );
       default:
-        final done = tasks
-            .where((t) => t.status == TaskStatus.completed)
-            .toList()
-          ..sort((a, b) => (b.completedAt ?? 0).compareTo(a.completedAt ?? 0));
+        final done = tasks.where((t) => t.status != TaskStatus.active).toList()
+          ..sort((a, b) =>
+              (b.completedAt ?? b.dueAt).compareTo(a.completedAt ?? a.dueAt));
         if (done.isEmpty) {
           return const SliverToBoxAdapter(
-              child: Notice('Tasks you finish will show up here.'));
+              child: Notice('Past tasks will show up here.'));
         }
         return _rows(done.length, key: 'history', (i) => _HistoryRow(done[i]));
     }
@@ -505,7 +527,7 @@ class _HistoryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final at = task.completedAt;
+    final missed = task.status == TaskStatus.missed;
     final onTime = task.onTime ?? true;
     return _Pill(
       color: Bloom.mist,
@@ -513,16 +535,30 @@ class _HistoryRow extends StatelessWidget {
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-            shape: BoxShape.circle, color: onTime ? Bloom.mint : Bloom.butter),
-        child: Icon(onTime ? Icons.check_rounded : Icons.schedule_rounded,
+            shape: BoxShape.circle,
+            color: missed
+                ? Colors.white
+                : onTime
+                    ? Bloom.mint
+                    : Bloom.butter),
+        child: Icon(
+            missed
+                ? Icons.remove_rounded
+                : onTime
+                    ? Icons.check_rounded
+                    : Icons.schedule_rounded,
             size: 22),
       ),
       title: task.taskName,
       detail: Text([
-        onTime ? 'On time' : 'Late',
-        if (at != null)
-          MaterialLocalizations.of(context)
-              .formatShortMonthDay(DateTime.fromMillisecondsSinceEpoch(at)),
+        missed
+            ? 'Missed'
+            : onTime
+                ? 'On time'
+                : 'Late',
+        MaterialLocalizations.of(context).formatShortMonthDay(
+            DateTime.fromMillisecondsSinceEpoch(
+                task.completedAt ?? task.dueAt)),
       ].join(', ')),
     );
   }

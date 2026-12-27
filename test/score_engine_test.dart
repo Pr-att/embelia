@@ -5,201 +5,19 @@ void main() {
   // A fixed "now" so all time-relative records are deterministic. Local noon
   // keeps day-boundary math away from midnight edges.
   final now = DateTime(2026, 6, 19, 12, 0);
-  const dayMs = 86400000;
-
-  int agoMs(num days) =>
-      now.millisecondsSinceEpoch - (days * dayMs).round();
-  int aheadMs(num days) =>
-      now.millisecondsSinceEpoch + (days * dayMs).round();
-
-  // Convenience builder; defaults make a valid in-window completed-on-time task.
-  TaskRecord rec({
-    TaskStatus status = TaskStatus.completed,
-    int? completedAt,
-    required int dueAt,
-    bool? onTime,
-  }) =>
-      TaskRecord(
-        taskName: 't',
-        taskTotalTime: 1.0,
-        createdAt: agoMs(20),
-        dueAt: dueAt,
-        status: status,
-        completedAt: completedAt,
-        onTime: onTime,
-      );
-
-  group('wellnessScore — bounded saturating nudge', () {
-    test('adherence 1.0 adds the full +maxAdherenceBonus', () {
-      expect(ScoreEngine.wellnessScore(70, 1.0), 78);
-    });
-
-    test('adherence 0.5 is neutral (no nudge)', () {
-      expect(ScoreEngine.wellnessScore(70, 0.5), 70);
-    });
-
-    test('adherence 0.0 subtracts the full bonus', () {
-      expect(ScoreEngine.wellnessScore(70, 0.0), 62);
-    });
-
-    test('can never exceed 100', () {
-      expect(ScoreEngine.wellnessScore(98, 1.0), 100);
-      expect(ScoreEngine.wellnessScore(100, 1.0), 100);
-    });
-
-    test('can never drop below 0', () {
-      expect(ScoreEngine.wellnessScore(3, 0.0), 0);
-      expect(ScoreEngine.wellnessScore(0, 0.0), 0);
-    });
-
-    test('grind is bounded: perfect adherence only adds the cap, not 100', () {
-      expect(ScoreEngine.wellnessScore(50, 1.0), 58);
-      expect(ScoreEngine.wellnessScore(50, 1.0),
-          lessThanOrEqualTo(50 + ScoreEngine.maxAdherenceBonus));
-    });
-
-    test('out-of-range adherence is clamped to preserve the ±8 invariant', () {
-      expect(ScoreEngine.wellnessScore(70, 5.0), 78);
-      expect(ScoreEngine.wellnessScore(70, -5.0), 62);
-    });
-  });
-
-  group('adherence — completedOnTime / scheduled over the window', () {
-    test('no history → 0.0', () {
-      expect(ScoreEngine.adherence([], now: now), 0.0);
-    });
-
-    test('all completed on time → 1.0', () {
-      final history = [
-        rec(completedAt: agoMs(1), dueAt: agoMs(1) + 3600000, onTime: true),
-        rec(completedAt: agoMs(2), dueAt: agoMs(2) + 3600000, onTime: true),
-        rec(completedAt: agoMs(3), dueAt: agoMs(3) + 3600000, onTime: true),
-      ];
-      expect(ScoreEngine.adherence(history, now: now), 1.0);
-    });
-
-    test('mix of on-time, late, and missed → ratio of on-time', () {
-      final history = [
-        rec(completedAt: agoMs(1), dueAt: agoMs(1) + 3600000, onTime: true),
-        rec(completedAt: agoMs(2), dueAt: agoMs(2) + 3600000, onTime: true),
-        rec(completedAt: agoMs(3), dueAt: agoMs(4), onTime: false), // late
-        rec(status: TaskStatus.missed, dueAt: agoMs(2)), // missed
-      ];
-      expect(ScoreEngine.adherence(history, now: now), 0.5);
-    });
-
-    test('completions outside the window are ignored', () {
-      final history = [
-        rec(completedAt: agoMs(30), dueAt: agoMs(30) + 3600000, onTime: true),
-      ];
-      expect(ScoreEngine.adherence(history, now: now), 0.0);
-    });
-
-    test('future-due active tasks are not yet scheduled (excluded)', () {
-      final history = [
-        rec(completedAt: agoMs(1), dueAt: agoMs(1) + 3600000, onTime: true),
-        rec(status: TaskStatus.active, dueAt: aheadMs(2)), // not due yet
-      ];
-      expect(ScoreEngine.adherence(history, now: now), 1.0);
-    });
-
-    test('overdue (un-swept) active tasks count against adherence', () {
-      final history = [
-        rec(completedAt: agoMs(1), dueAt: agoMs(1) + 3600000, onTime: true),
-        rec(status: TaskStatus.active, dueAt: agoMs(1)), // overdue, not swept
-      ];
-      expect(ScoreEngine.adherence(history, now: now), 0.5);
-    });
-
-    test('windowDays parameter is respected', () {
-      final history = [
-        rec(completedAt: agoMs(10), dueAt: agoMs(10) + 3600000, onTime: true),
-      ];
-      expect(ScoreEngine.adherence(history, now: now, windowDays: 7), 0.0);
-      expect(ScoreEngine.adherence(history, now: now, windowDays: 14), 1.0);
-    });
-
-    test('all in-window tasks missed → 0.0 via the ratio, not the empty guard',
-        () {
-      final history = [
-        rec(status: TaskStatus.missed, dueAt: agoMs(2)),
-        rec(status: TaskStatus.missed, dueAt: agoMs(3)),
-      ];
-      // Distinct from the empty-history 0.0: this one is scheduled>0 and must
-      // drive the wellness penalty branch.
-      expect(ScoreEngine.adherence(history, now: now), 0.0);
-      expect(ScoreEngine.wellnessFromHistory(70, history, now: now), 62);
-    });
-
-    test('on-time is derived from completedAt vs dueAt when the flag is absent',
-        () {
-      // Legacy/migrated docs carry no onTime flag — the engine must derive it.
-      expect(
-        ScoreEngine.adherence(
-            [rec(completedAt: agoMs(2), dueAt: agoMs(1), onTime: null)],
-            now: now),
-        1.0,
-      );
-      expect(
-        ScoreEngine.adherence(
-            [rec(completedAt: agoMs(1), dueAt: agoMs(2), onTime: null)],
-            now: now),
-        0.0,
-      );
-    });
-
-    test('a completion exactly at its due moment is on time (<=)', () {
-      final t = agoMs(1);
-      expect(
-        ScoreEngine.adherence(
-            [rec(completedAt: t, dueAt: t, onTime: null)],
-            now: now),
-        1.0,
-      );
-    });
-  });
-
-  group('adherence — window boundaries', () {
-    test('a task decided exactly at now is in-window', () {
-      final h = [
-        rec(status: TaskStatus.missed, dueAt: now.millisecondsSinceEpoch),
-      ];
-      // scheduled==1, on-time==0 → penalised, not neutral.
-      expect(ScoreEngine.wellnessFromHistory(70, h, now: now), 62);
-    });
-
-    test('a task decided exactly at the window-start edge is excluded', () {
-      final h = [
-        rec(
-            status: TaskStatus.missed,
-            dueAt: now.millisecondsSinceEpoch - 14 * dayMs),
-      ];
-      expect(ScoreEngine.wellnessFromHistory(70, h, now: now), 70); // neutral
-      expect(ScoreEngine.adherence(h, now: now), 0.0);
-    });
-  });
-
-  group('wellnessFromHistory — neutral when nothing is scheduled', () {
-    test('empty history → assessment (NOT assessment - 8)', () {
-      expect(ScoreEngine.wellnessFromHistory(70, [], now: now), 70);
-    });
-
-    test('only future-due tasks → still neutral', () {
-      final history = [rec(status: TaskStatus.active, dueAt: aheadMs(2))];
-      expect(ScoreEngine.wellnessFromHistory(70, history, now: now), 70);
-    });
-
-    test('perfect adherence nudges up by the cap', () {
-      final history = [
-        rec(completedAt: agoMs(1), dueAt: agoMs(1) + 3600000, onTime: true),
-      ];
-      expect(ScoreEngine.wellnessFromHistory(70, history, now: now), 78);
-    });
-
-    test('neutral result is still clamped to [0,100]', () {
-      expect(ScoreEngine.wellnessFromHistory(150, [], now: now), 100);
-      expect(ScoreEngine.wellnessFromHistory(-5, [], now: now), 0);
-    });
+  test('only tasks left undone on an earlier day are missed', () {
+    TaskRecord due(DateTime at, [TaskStatus status = TaskStatus.active]) =>
+        TaskRecord(
+            taskName: 't',
+            taskTotalTime: 1,
+            createdAt: 0,
+            dueAt: at.millisecondsSinceEpoch,
+            status: status);
+    bool missed(TaskRecord t) => ScoreEngine.isMissed(t, now: now);
+    expect(missed(due(DateTime(2026, 6, 18, 23, 59, 59))), isTrue);
+    expect(missed(due(DateTime(2026, 6, 19, 0, 0))), isFalse); // late, not lost
+    expect(missed(due(DateTime(2026, 6, 20))), isFalse);
+    expect(missed(due(DateTime(2026, 6, 1), TaskStatus.completed)), isFalse);
   });
 
   group('xp & coins for completion', () {
@@ -428,7 +246,8 @@ void main() {
       expect(o.onTime, true);
     });
 
-    test('late completion: reduced but positive xp/coins; streak still advances',
+    test(
+        'late completion: reduced but positive xp/coins; streak still advances',
         () {
       final o = ScoreEngine.completion(
         now: now,
