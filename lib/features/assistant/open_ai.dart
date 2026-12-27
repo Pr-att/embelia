@@ -113,7 +113,10 @@ class OpenAi implements AiClient {
       for (final item in body['output'] as List? ?? const [])
         if (item['type'] == 'message')
           for (final part in item['content'] as List)
-            if (part['type'] == 'output_text') part['text'],
+            if (part['type'] == 'output_text')
+              part['text']
+            else if (part['type'] == 'refusal')
+              throw AiRefused(),
     ].join();
   }
 }

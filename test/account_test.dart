@@ -80,7 +80,7 @@ class FakeOpenAi implements OpenAi {
 
 class FakeChat implements ChatCubit {
   @override
-  void reset() => calls.add('forget chat');
+  void clearChat() => calls.add('forget chat');
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);

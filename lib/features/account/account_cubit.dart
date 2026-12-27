@@ -36,7 +36,7 @@ class AccountCubit extends Cubit<AccountState> {
   Future<bool> signOut() async {
     emit(AccountLoading());
     try {
-      _chat.reset();
+      _chat.clearChat();
       await _openAi
           .turnOff()
           .catchError((Object e) => logger.e('Removing the key failed: $e'));

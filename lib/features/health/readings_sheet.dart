@@ -87,7 +87,9 @@ class _ReadingsFormState extends State<ReadingsForm> {
               children: [
                 const Text('My test results', style: Bloom.title),
                 const SizedBox(height: 4),
-                const Text('Add the ones you have. Leave the rest empty.',
+                const Text(
+                    'Add the ones you have. Leave the rest empty. The AI '
+                    'assistant reads them to answer you.',
                     style: TextStyle(
                         fontSize: 15,
                         fontStyle: FontStyle.italic,

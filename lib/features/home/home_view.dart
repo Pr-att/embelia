@@ -47,7 +47,7 @@ class HomeView extends StatefulWidget {
 
   /// [onScore] is waiting for the server.
   final bool opening;
-  final Future<void> Function(CheckIn) onCheckIn;
+  final Future<void> Function(CheckIn, {required CheckIn typed}) onCheckIn;
 
   /// Today's sleep and activity from the phone's health app.
   final CheckIn? measured;

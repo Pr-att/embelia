@@ -204,19 +204,8 @@ class UserCubit extends Cubit<UserState> {
     answers = map;
     prizeMoney = s.prizeMoney;
     xp = s.xp;
-    // A check-in is stored before its streak, so closing the app in between
-    // leaves days that still have to count. Only the user's own check-ins have
-    // a mood.
-    var stored = s.currentStreak;
-    var active = s.lastActiveDate;
-    final days = CheckIns.from(map).byDay;
-    for (final day in days.keys.toList()..sort()) {
-      if (days[day]!.mood == null || active == null) continue;
-      if (day.compareTo(active) <= 0) continue;
-      stored = ScoreEngine.updateStreak(
-          current: stored, lastActiveDate: active, now: DateTime.parse(day));
-      active = day;
-    }
+    final (stored, active) =
+        CheckIns.from(map).streak(s.currentStreak, s.lastActiveDate);
     // A streak that lapsed while the app was closed ends now, not at the next
     // completed task.
     currentStreak = ScoreEngine.streakAfterGap(
@@ -299,12 +288,16 @@ class UserCubit extends Cubit<UserState> {
 
   /// Stores today's check-in, replacing an earlier one from today. It counts
   /// towards the streak like a task does. Shows it first: offline, Firestore
-  /// only finishes the write once it reconnects.
-  Future<void> saveCheckIn(CheckIn checkIn) async {
+  /// only finishes the write once it reconnects. Of the sleep and activity, the
+  /// assistant may only see what was [typed] in.
+  Future<void> saveCheckIn(CheckIn checkIn, {CheckIn? typed}) async {
     final now = DateTime.now();
     final day = ScoreEngine.localDateString(now);
     final email = _email;
-    final saved = CheckIns.toMap(checkIn);
+    final saved = {
+      ...CheckIns.toMap(checkIn),
+      if (typed != null) 'typed': CheckIns.toMap(typed),
+    };
     final previous = (answers[CheckIns.field] as Map?)?[day];
     void show(Object? entry) {
       final all = {...?answers[CheckIns.field] as Map?, day: entry};

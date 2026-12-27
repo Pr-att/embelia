@@ -105,8 +105,8 @@ class _OpenAiFormState extends State<OpenAiForm> {
               const Text('Use your own OpenAI key', style: Bloom.title),
               const SizedBox(height: 10),
               Text(
-                'Your chats and health answers then go to OpenAI instead of '
-                'Google. ${PhoneHealth.label} data is never sent. OpenAI '
+                'Your chats, health answers, test results and progress then go to '
+                'OpenAI instead of Google. ${PhoneHealth.label} data is never sent. OpenAI '
                 'charges your account for each reply, separately from any '
                 'ChatGPT plan. The key is stored only on this phone.',
                 style: const TextStyle(fontSize: 16, height: 1.5),
