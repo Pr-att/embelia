@@ -20,10 +20,9 @@ class LocalAuth {
     try {
       return await auth.authenticate(
         localizedReason: 'Scan to continue',
-        options: const AuthenticationOptions(
-            useErrorDialogs: true, stickyAuth: true),
+        persistAcrossBackgrounding: true,
       );
-    } on PlatformException {
+    } on LocalAuthException {
       return false;
     }
   }
