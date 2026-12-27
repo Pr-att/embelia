@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import 'open_ai.dart';
+
 part 'chat_bot_state.dart';
 
 class ChatMessage {
@@ -33,9 +35,15 @@ class ChatBotCubit extends Cubit<ChatBotState> {
 
   /// Forgets the conversation and health data. Call when the user signs out.
   void reset() {
+    userData = {};
+    clearChat();
+  }
+
+  /// Starts over. Also used when the user picks another AI company, which must
+  /// not get to see the earlier conversation.
+  void clearChat() {
     _session++;
     messages.clear();
-    userData = {};
     emit(ChatBotInitial());
   }
 
@@ -53,36 +61,55 @@ class ChatBotCubit extends Cubit<ChatBotState> {
     final session = _session;
     emit(ChatBotLoading());
     try {
-      final model = GenerativeModel(
-        model: 'gemini-2.5-flash',
-        apiKey: apiKey,
-        systemInstruction: Content.system(
+      final answer = await _ask(
+        messages,
+        instructions:
             'You are the health assistant in the Embelia app. Only answer '
             'questions about physical and mental health or closely related '
             'topics, and politely decline anything else. Reply in plain text '
             'without markdown, in a few short sentences. If the user may be in '
             'danger, tell them to contact local emergency services now. '
-            "The user's health profile, to use when relevant: $userData"),
+            "The user's health profile, to use when relevant: $userData",
       );
-      final response = await model.generateContent([
-        for (final m in messages)
-          m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]),
-      ]);
       if (session != _session) return;
-      final reply = (response.text ?? '').replaceAll('**', '').trim();
+      final reply = answer.replaceAll('**', '').trim();
       if (reply.isEmpty) throw StateError('empty reply');
       messages.add(ChatMessage(reply, fromUser: false));
       emit(ChatBotLoaded(reply, spoken: spoken));
     } catch (e) {
       debugPrint('Assistant failed: $e');
       if (session != _session) return;
-      emit(ChatBotError("I couldn't reply just now. Check your connection."));
+      emit(ChatBotError(e is OpenAiException
+          ? e.message
+          : "I couldn't reply just now. Check your connection."));
     }
+  }
+
+  /// Asks OpenAI if the user added their own key, otherwise Gemini. A key that
+  /// fails never falls back to Gemini: the user chose who sees their health
+  /// answers.
+  Future<String> _ask(List<ChatMessage> messages,
+      {String? instructions}) async {
+    if (OpenAi.isOn) {
+      return OpenAi.ask([
+        for (final m in messages) (text: m.text, fromUser: m.fromUser),
+      ], instructions: instructions);
+    }
+    final model = GenerativeModel(
+      model: 'gemini-2.5-flash',
+      apiKey: apiKey,
+      systemInstruction:
+          instructions == null ? null : Content.system(instructions),
+    );
+    final response = await model.generateContent([
+      for (final m in messages)
+        m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]),
+    ]);
+    return response.text ?? '';
   }
 
   Future<Map<String, dynamic>> getRecommendationTasks() async {
     try {
-      final model = GenerativeModel(model: 'gemini-2.5-flash', apiKey: apiKey);
       final prompt = '''
 You are a warm, encouraging wellness coach. Here is someone's health profile:
 
@@ -109,13 +136,12 @@ Return ONLY a raw JSON array of exactly three tasks in this shape, with no
 markdown, code fences, comments or other text:
 [{"taskName": "...", "taskLength": 3}, {"taskName": "...", "taskLength": 8}, {"taskName": "...", "taskLength": 1}]
 ''';
-      final content = [Content.text(prompt)];
       Map<String, dynamic> task = {};
-      await model.generateContent(content).then((value) async {
+      await _ask([ChatMessage(prompt, fromUser: true)]).then((value) async {
         // gemini-2.5-flash is a thinking model and often wraps the JSON in a
         // ```json ... ``` fence or surrounding prose; pull out the array so
         // jsonDecode doesn't throw on otherwise-valid output.
-        final jsonString = _extractJsonArray(value.text);
+        final jsonString = _extractJsonArray(value);
         if (jsonString == null) return;
         final List<dynamic> jsonList = jsonDecode(jsonString);
 

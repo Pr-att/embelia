@@ -3,12 +3,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../authentication/user_auth.dart';
 import '../../geminiAI/chat_bot_cubit.dart';
+import '../../geminiAI/open_ai.dart';
 import '../../ui/bloom.dart';
 import '../../utils/apple_health.dart';
 import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import 'auth_cubit.dart';
 import 'delete_account_sheet.dart';
+import 'open_ai_sheet.dart';
 
 Future<void> showSettingsSheet(BuildContext home) => showBloomSheet(
       home,
@@ -27,6 +29,11 @@ Future<void> showSettingsSheet(BuildContext home) => showBloomSheet(
           },
           appleHealth: AppleHealth.supported ? AppleHealth.isOn : null,
           onAppleHealth: AppleHealth.set,
+          ownAi: OpenAi.isOn,
+          onAssistant: () {
+            Navigator.pop(context);
+            showOpenAiSheet(home);
+          },
           onDelete: () {
             Navigator.pop(context);
             showDeleteAccountSheet(home);
@@ -39,6 +46,8 @@ Future<void> showSettingsSheet(BuildContext home) => showBloomSheet(
 /// signing out clears.
 Future<void> forgetUser(BuildContext context) async {
   context.read<ChatBotCubit>().reset();
+  await OpenAi.turnOff()
+      .catchError((Object e) => logger.e('Removing the key failed: $e'));
   for (final r in Reminder.values) {
     await setReminder(r, false);
   }
@@ -69,6 +78,8 @@ class SettingsView extends StatefulWidget {
       required this.onSignOut,
       this.appleHealth,
       required this.onAppleHealth,
+      required this.ownAi,
+      required this.onAssistant,
       required this.onDelete});
 
   final String name;
@@ -82,6 +93,10 @@ class SettingsView extends StatefulWidget {
   /// Whether Apple Health is connected. Null on phones without it.
   final bool? appleHealth;
   final Future<bool> Function(bool) onAppleHealth;
+
+  /// Whether the assistant uses the user's own OpenAI key.
+  final bool ownAi;
+  final VoidCallback onAssistant;
   final VoidCallback onDelete;
 
   @override
@@ -152,6 +167,22 @@ class _SettingsViewState extends State<SettingsView> {
                   ])
                     _switch(
                         title, detail, _on[r] ?? false, (on) => _toggle(r, on)),
+                  ListTile(
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
+                    title: const Text('Assistant',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                        widget.ownAi
+                            ? 'OpenAI, with your own key'
+                            : 'Google Gemini',
+                        style:
+                            const TextStyle(fontSize: 14, color: Bloom.muted)),
+                    trailing: const Icon(Icons.chevron_right_rounded,
+                        color: Bloom.muted),
+                    onTap: widget.onAssistant,
+                  ),
                 ]),
               ),
               if (_refused)

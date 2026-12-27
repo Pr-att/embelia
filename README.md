@@ -74,6 +74,10 @@ dart pub global activate flutterfire_cli
 # Generates lib/firebase_options.dart and the per-platform config
 # (GoogleService-Info.plist / google-services.json) for your project
 flutterfire configure
+
+# iPhone only: lets Google sign-in come back to the app. Without it, the app
+# closes when you tap "Continue with Google". The file is git-ignored.
+echo "GOOGLE_REVERSED_CLIENT_ID = $(/usr/libexec/PlistBuddy -c 'Print :REVERSED_CLIENT_ID' ios/Runner/GoogleService-Info.plist)" > ios/Flutter/Google.xcconfig
 ```
 
 Then, in the [Firebase console](https://console.firebase.google.com/):
@@ -97,6 +101,20 @@ cp lib/geminiAI/secrets.dart.example lib/geminiAI/secrets.dart
 Open `lib/geminiAI/secrets.dart` and replace the placeholder with your key.
 This file is git-ignored, so your key is never committed. The app builds and
 runs without it — only the AI features require a valid key.
+
+Users can also add their own OpenAI key in the app's settings. It stays in the
+phone's secure storage, and their chats then go to OpenAI instead of Gemini.
+
+### Sign in with Apple (optional)
+
+This needs a paid Apple Developer Program membership, so it is off by default.
+
+1. In Xcode, add the **Sign in with Apple** capability to the Runner target.
+2. In the Apple Developer portal, create a Services ID and a Sign in with Apple
+   key.
+3. In the Firebase console, enable **Apple** under **Sign-in method** and enter
+   the Services ID, team ID, key ID and key. Deleting an account needs these.
+4. Build with `--dart-define=APPLE_SIGN_IN=true`.
 
 ### 5. Run
 

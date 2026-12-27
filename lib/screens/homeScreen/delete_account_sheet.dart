@@ -12,6 +12,7 @@ Future<void> showDeleteAccountSheet(BuildContext home) => showBloomSheet(
       home,
       (_) => DeleteAccountForm(
         needsPassword: UserAuth.hasPassword,
+        provider: UserAuth.hasApple ? 'Apple' : 'Google',
         onDelete: (password) => home.read<AuthCubit>().deleteAccount(home,
             password: password, beforeLeaving: () => forgetUser(home)),
       ),
@@ -20,10 +21,16 @@ Future<void> showDeleteAccountSheet(BuildContext home) => showBloomSheet(
 /// Makes sure it is really the user, and that they mean it.
 class DeleteAccountForm extends StatefulWidget {
   const DeleteAccountForm(
-      {super.key, required this.needsPassword, required this.onDelete});
+      {super.key,
+      required this.needsPassword,
+      required this.provider,
+      required this.onDelete});
 
-  /// False for accounts that sign in with Google.
+  /// False for accounts that sign in with Google or Apple.
   final bool needsPassword;
+
+  /// Who confirms it when there is no password.
+  final String provider;
 
   /// Returns what went wrong, or null.
   final Future<String?> Function(String? password) onDelete;
@@ -79,7 +86,7 @@ class _DeleteAccountFormState extends State<DeleteAccountForm> {
                 Text(
                   'This permanently deletes your profile, scores, check-ins, '
                   "test results and tasks. We can't get them back. "
-                  '${widget.needsPassword ? 'Enter your password to confirm.' : 'You will confirm with Google first.'}',
+                  '${widget.needsPassword ? 'Enter your password to confirm.' : 'You will confirm with ${widget.provider} first.'}',
                   style: const TextStyle(fontSize: 16, height: 1.5),
                 ),
                 if (widget.needsPassword) ...[

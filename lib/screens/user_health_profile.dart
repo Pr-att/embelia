@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../authentication/cubit/user_data_firebase_cubit.dart';
+import '../geminiAI/open_ai.dart';
 import '../authentication/user_auth.dart';
 import '../routes/router.dart';
 import '../ui/bloom.dart';
@@ -277,11 +278,12 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             color: Bloom.error, fontWeight: FontWeight.w600))
-                    : const Text(
-                        "Google's Gemini AI reads these answers to write your "
+                    : Text(
+                        "${OpenAi.isOn ? 'OpenAI' : "Google's Gemini AI"} reads these answers to write your "
                         'tasks and chat replies.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 14, color: Bloom.muted)),
+                        style:
+                            const TextStyle(fontSize: 14, color: Bloom.muted)),
               ),
             ),
           ]),
