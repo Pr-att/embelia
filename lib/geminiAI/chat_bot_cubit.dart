@@ -4,6 +4,7 @@ import 'package:bloc/bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/authentication/user_auth.dart';
 import 'package:embelia/geminiAI/secrets.dart';
+import 'package:embelia/utils/check_ins.dart';
 import 'package:embelia/utils/health_score.dart';
 import 'package:embelia/utils/heart_score.dart';
 import 'package:flutter/material.dart';
@@ -201,7 +202,9 @@ markdown, code fences, comments or other text:
       final alcoholConsumption = value.data()!['Alcohol Consumption'];
       final avgHoursOfSleep = value.data()!['Avg. Hours of Sleep'];
       final diet = value.data()!['Diet'];
-      final health = HealthScore.from(value.data()!);
+      // Without the check-ins: Apple Health data must never reach the AI.
+      final health =
+          HealthScore.from({...value.data()!}..remove(CheckIns.field));
       final gender = value.data()!['Gender'];
       final height = value.data()!['Height'];
       final conditions = value.data()![HeartScore.conditionsField];

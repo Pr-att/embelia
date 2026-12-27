@@ -25,6 +25,9 @@ class HomeView extends StatefulWidget {
       required this.onProfile,
       required this.onScore,
       required this.onCheckIn,
+      this.measured,
+      this.onConnectHealth,
+      required this.onSaveStreak,
       this.onRemind});
 
   final String name;
@@ -41,6 +44,15 @@ class HomeView extends StatefulWidget {
   /// Explains the score, or asks the questions it needs.
   final VoidCallback onScore;
   final Future<void> Function(CheckIn) onCheckIn;
+
+  /// Today's sleep and activity from Apple Health.
+  final CheckIn? measured;
+
+  /// Connects Apple Health. Null when it is on already, or not on this phone.
+  final VoidCallback? onConnectHealth;
+
+  /// Spends coins on the streak that just ended.
+  final VoidCallback onSaveStreak;
 
   /// Turns on the morning reminder. Null when it is on already.
   final VoidCallback? onRemind;
@@ -61,10 +73,31 @@ class _HomeViewState extends State<HomeView> {
         SliverPadding(
           padding: EdgeInsets.fromLTRB(side, 16, side, 0),
           sliver: SliverToBoxAdapter(
-            child: CheckInCard(
-                checkIns: data.checkIns,
-                onSave: widget.onCheckIn,
-                onRemind: widget.onRemind),
+            child: Column(children: [
+              if (data.lostStreak > 0)
+                _Pill(
+                  color: Bloom.mint,
+                  leading: const SizedBox(width: 4),
+                  title: 'Save your ${data.lostStreak}-day streak?',
+                  detail: Text('Uses ${ScoreEngine.streakCost} of your '
+                      '${data.prizeMoney} coins'),
+                  trailing: FilledButton(
+                    onPressed: widget.onSaveStreak,
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        backgroundColor: Colors.white,
+                        foregroundColor: Bloom.ink),
+                    child: const Text('Save'),
+                  ),
+                ),
+              CheckInCard(
+                  checkIns: data.checkIns,
+                  onSave: widget.onCheckIn,
+                  measured: widget.measured,
+                  onConnect: widget.onConnectHealth,
+                  onRemind: widget.onRemind),
+            ]),
           ),
         ),
       SliverPadding(
@@ -150,9 +183,10 @@ class _HomeViewState extends State<HomeView> {
                   _Stat('Streak', data?.streak,
                       unit: data?.streak == 1 ? ' day' : ' days',
                       note: data == null ? '' : 'Best ${data.longestStreak}'),
-                  const SizedBox(height: 12),
-                  _Stat('Coins', data?.prizeMoney),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  _Stat('Coins', data?.prizeMoney,
+                      note: '${ScoreEngine.streakCost} save a streak'),
+                  const SizedBox(height: 8),
                   _Stat('Level', level,
                       note: xp == null || level == null
                           ? ''

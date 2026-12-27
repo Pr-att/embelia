@@ -41,10 +41,10 @@ class HealthScore {
   static HealthScore? from(Map<String, dynamic> answers, {DateTime? now}) {
     double? number(String id) => double.tryParse('${answers[id]}');
     final week = CheckIns.from(answers).week(now ?? DateTime.now());
-    final source = week == null ? '' : ', from your check-ins';
-    final sleep = week?.sleep ?? number('Avg. Hours of Sleep');
+    String from(Object? real) => real == null ? '' : ', from your last week';
+    final sleep = week.sleep ?? number('Avg. Hours of Sleep');
     final minutes =
-        week?.minutes.toDouble() ?? number('Weekly Activity Minutes');
+        week.minutes?.toDouble() ?? number('Weekly Activity Minutes');
     final portions = number('Fruit and Vegetables');
     final height = number('Height');
     final weight = number('Weight');
@@ -62,10 +62,13 @@ class HealthScore {
     final bmi = weight / (height * height / 10000);
 
     return HealthScore([
-      ScorePart('Sleep', '${_trim(sleep)} hours a night$source', _sleep(sleep),
-          'Aim for 7 to 9 hours.'),
-      ScorePart('Activity', '${_trim(minutes)} minutes a week$source',
-          _activity(minutes), 'Aim for 150 minutes a week.'),
+      ScorePart('Sleep', '${_trim(sleep)} hours a night${from(week.sleep)}',
+          _sleep(sleep), 'Aim for 7 to 9 hours.'),
+      ScorePart(
+          'Activity',
+          '${_trim(minutes)} minutes a week${from(week.minutes)}',
+          _activity(minutes),
+          'Aim for 150 minutes a week.'),
       ScorePart('Smoking', '$smokes', smokingPoints,
           'Your points rise the longer you stay smoke-free.'),
       ScorePart('Fruit and veg', '${_trim(portions)} portions a day',

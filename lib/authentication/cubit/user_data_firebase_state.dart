@@ -14,6 +14,9 @@ class UserDataFirebaseLoaded extends UserDataFirebaseState {
   final int totalTask;
   final int streak; // current, day-based
   final int longestStreak;
+
+  /// A streak that just ended and can be saved with coins, or 0.
+  final int lostStreak;
   final int prizeMoney; // coins
   final int xp;
   final String taskName;
@@ -34,6 +37,7 @@ class UserDataFirebaseLoaded extends UserDataFirebaseState {
     required this.totalTask,
     required this.streak,
     required this.longestStreak,
+    this.lostStreak = 0,
     required this.prizeMoney,
     required this.xp,
     required this.taskName,

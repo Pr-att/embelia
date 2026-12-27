@@ -51,10 +51,7 @@ class UserAuth extends ChangeNotifier {
   }
 
   static GoogleSignIn googleSignIn = GoogleSignIn(
-    scopes: [
-      'email',
-      'https://www.googleapis.com/auth/contacts.readonly',
-    ],
+    scopes: ['email'],
   );
 
   /// Triggers the native Google account picker.
@@ -68,14 +65,58 @@ class UserAuth extends ChangeNotifier {
     // Exchange the Google credential for a Firebase credential so that
     // FirebaseAuth.currentUser is populated — the Firestore security rules
     // require request.auth != null.
+    await FirebaseAuth.instance
+        .signInWithCredential(await _credential(account));
+    _user = account;
+    return _user;
+  }
+
+  static Future<AuthCredential> _credential(GoogleSignInAccount account) async {
     final googleAuth = await account.authentication;
-    final credential = GoogleAuthProvider.credential(
+    return GoogleAuthProvider.credential(
       accessToken: googleAuth.accessToken,
       idToken: googleAuth.idToken,
     );
-    await FirebaseAuth.instance.signInWithCredential(credential);
-    _user = account;
-    return _user;
+  }
+
+  static bool get hasPassword =>
+      FirebaseAuth.instance.currentUser?.providerData
+          .any((p) => p.providerId == EmailAuthProvider.PROVIDER_ID) ??
+      false;
+
+  /// Deletes everything stored for the signed-in user, then the account.
+  /// Without a [password] they confirm with Google. Returns false if they
+  /// cancelled that.
+  static Future<bool> deleteAccount({String? password}) async {
+    final user = FirebaseAuth.instance.currentUser!;
+    // Firebase wants a fresh sign-in before it deletes an account. Doing that
+    // first means a wrong password deletes nothing.
+    if (password != null) {
+      await user.reauthenticateWithCredential(
+          EmailAuthProvider.credential(email: user.email!, password: password));
+    } else {
+      final account = await googleSignIn.signIn();
+      if (account == null) return false;
+      await user.reauthenticateWithCredential(await _credential(account));
+    }
+    // The records go first: without the account, the rules would refuse.
+    final db = FirebaseFirestore.instance;
+    final record = db.collection('users').doc(user.email);
+    while (true) {
+      final tasks = await record
+          .collection('totalTask')
+          .limit(500)
+          .get(const GetOptions(source: Source.server));
+      if (tasks.docs.isEmpty) break;
+      final batch = db.batch();
+      for (final task in tasks.docs) {
+        batch.delete(task.reference);
+      }
+      await batch.commit();
+    }
+    await record.delete();
+    await user.delete();
+    return true;
   }
 
   Future<bool> checkLogin() async => await googleSignIn.isSignedIn();

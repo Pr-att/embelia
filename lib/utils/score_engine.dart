@@ -113,6 +113,22 @@ class ScoreEngine {
     return diff >= 2 ? 0 : current;
   }
 
+  /// What it costs to save a streak.
+  static const streakCost = 50;
+
+  /// The [stored] streak if it just ended and can still be saved: at least two
+  /// days long, with one or two days missed. Otherwise 0.
+  static int savableStreak({
+    required int stored,
+    required String? lastActiveDate,
+    required DateTime now,
+  }) {
+    final last = _parseLocalDate(lastActiveDate);
+    if (last == null || stored < 2) return 0;
+    final diff = _dayFromLocal(now).difference(last).inDays;
+    return diff == 2 || diff == 3 ? stored : 0;
+  }
+
   /// Local calendar date as `yyyy-MM-dd`. The canonical format for
   /// `lastActiveDate`, so writers and the streak math never disagree.
   static String localDateString(DateTime date) {

@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Embelia reads your sleep and activity to fill in your daily check-in and health score. They are saved to your account and never sent to the AI assistant.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Embelia uses the microphone so you can talk to the AI health assistant by voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
