@@ -22,7 +22,7 @@ import UIKit
 }
 
 /// Reads sleep and activity from Apple Health. It never writes to it.
-/// The Dart side is lib/utils/apple_health.dart.
+/// The Dart side is lib/features/health/phone_health.dart.
 final class HealthReader {
   private let store = HKHealthStore()
   private let sleep = HKCategoryType(.sleepAnalysis)

@@ -1,4 +1,4 @@
-import 'package:embelia/utils/score_engine.dart';
+import 'package:embelia/features/tasks/score_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

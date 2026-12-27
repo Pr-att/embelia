@@ -84,23 +84,10 @@ app.*.map.json
 **/ios/ServiceDefinitions.json
 **/ios/Runner/GeneratedPluginRegistrant.*
 
-# --- macOS ---
-**/macos/Flutter/GeneratedPluginRegistrant.swift
-**/macos/Flutter/ephemeral/
-**/macos/Pods/
-**/xcuserdata/
-
-# --- Linux / Windows desktop build output ---
-**/linux/flutter/ephemeral/
-**/windows/flutter/ephemeral/
-
-# --- Web ---
-lib/generated_plugin_registrant.dart
-
 # ==========================================================================
 #  SECRETS & Firebase config — forkers generate their own (see README)
 # ==========================================================================
-lib/geminiAI/secrets.dart
+lib/features/assistant/secrets.dart
 lib/firebase_options.dart
 **/google-services.json
 **/GoogleService-Info.plist

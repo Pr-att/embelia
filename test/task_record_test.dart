@@ -1,4 +1,4 @@
-import 'package:embelia/server/task_record.dart';
+import 'package:embelia/features/tasks/task_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -21,7 +21,8 @@ void main() {
   group('TaskRecord.create — a new active task', () {
     test('defaults status active, createdAt=now, dueAt=now + totalTime hours',
         () {
-      final r = TaskRecord.create(taskName: 'Walk', taskTotalTime: 2.0, now: now);
+      final r =
+          TaskRecord.create(taskName: 'Walk', taskTotalTime: 2.0, now: now);
       expect(r.status, TaskStatus.active);
       expect(r.createdAt, now);
       expect(r.dueAt, now + 2 * hourMs);
@@ -31,13 +32,17 @@ void main() {
 
     test('accepts an explicit dueAt', () {
       final r = TaskRecord.create(
-          taskName: 'Walk', taskTotalTime: 2.0, now: now, dueAt: now + 5 * hourMs);
+          taskName: 'Walk',
+          taskTotalTime: 2.0,
+          now: now,
+          dueAt: now + 5 * hourMs);
       expect(r.dueAt, now + 5 * hourMs);
     });
   });
 
   group('TaskRecord.fromMap — migration-friendly', () {
-    test('a legacy doc (taskStartTime, no status/dueAt) → active + derived dueAt',
+    test(
+        'a legacy doc (taskStartTime, no status/dueAt) → active + derived dueAt',
         () {
       const start = now;
       final r = TaskRecord.fromMap({

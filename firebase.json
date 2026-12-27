@@ -1,7 +1,4 @@
 {
-  "database": {
-    "rules": "database.rules.json"
-  },
   "firestore": {
     "location": "asia-south1",
     "rules": "firestore.rules",

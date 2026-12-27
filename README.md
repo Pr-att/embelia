@@ -1,8 +1,8 @@
 # Embelia
 
 A cross-platform **Flutter** application with Firebase authentication, a Cloud
-Firestore backend, and an AI assistant powered by **Google Gemini**. It runs on
-Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
+Firestore backend, and an AI assistant powered by **Google Gemini**. It runs on iPhone and
+Android from a single codebase.
 
 > **Forking this repo?** It's set up so you can fork, plug in your own Firebase
 > project and Gemini key, and run. No secrets or build artifacts are committed —
@@ -24,20 +24,21 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
   full heart score until you add your test results. See [below](#the-heart-model).
 - ☀️ **Daily check-in** — three taps for sleep, activity and mood. Four in a week
   and the health score uses your real days instead of a one-time guess.
-- ⌚ **Apple Health** — optional on iPhone. Fills in sleep and activity, so the
-  check-in is one tap. This data is never sent to Gemini.
+- ⌚ **Apple Health / Health Connect** — optional. Fills in sleep and activity
+  from Apple Health on iPhone or Health Connect on Android, so the check-in is
+  one tap. This data is never sent to Gemini or OpenAI.
 - 📈 **Progress** — the last 30 days of your score, sleep, activity and mood.
   Days without data stay a gap.
 - 🗑️ **Account deletion** — from settings, with everything stored for you.
 - 🎨 **Bloom design** — one font family, colour blocks and a daisy that opens as
-  your health score rises. Shared pieces live in `lib/ui/bloom.dart`.
+  your health score rises. Shared pieces live in `lib/core/bloom.dart`.
 
 ## Tech stack
 
 | Area              | Choice                                              |
 | ----------------- | --------------------------------------------------- |
 | Framework         | Flutter (Dart SDK `>=3.3.1 <4.0.0`)                 |
-| State management  | `flutter_bloc` / `cubit` + `provider`               |
+| State management  | `flutter_bloc` (cubits and repository providers)    |
 | Backend           | Firebase Auth, Cloud Firestore                      |
 | AI                | Google Generative AI (Gemini)                       |
 | Routing           | `go_router`                                         |
@@ -50,6 +51,8 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
 
 - [Flutter SDK](https://docs.flutter.dev/get-started/install) (Dart `>=3.3.1`).
   Verify with `flutter doctor`.
+- Xcode for iPhone (iOS 15 or newer). The Android SDK with JDK 17 for Android
+  (Android 8 / API 26 or newer).
 - A [Firebase project](https://console.firebase.google.com/).
 - A [Google Gemini API key](https://aistudio.google.com/app/apikey).
 
@@ -84,21 +87,23 @@ Then, in the [Firebase console](https://console.firebase.google.com/):
 
 - **Authentication → Sign-in method**: enable **Email/Password** and **Google**.
 - **Firestore Database**: create a database.
+- **Android only, for Google sign-in**: add the SHA-1 of your signing key to the
+  Android app (`com.pratyush.embelia`) in **Project settings**. Get it with
+  `cd android && ./gradlew signingReport`.
 - *(Optional)* Deploy the included security rules to your project:
   ```bash
   firebase use --add        # select your project
-  firebase deploy --only firestore:rules,database
+  firebase deploy --only firestore
   ```
-  (`firestore.rules`, `firestore.indexes.json`, and `database.rules.json` are
-  included in this repo.)
+  (`firestore.rules` and `firestore.indexes.json` are included in this repo.)
 
 ### 4. Add your Gemini API key
 
 ```bash
-cp lib/geminiAI/secrets.dart.example lib/geminiAI/secrets.dart
+cp lib/features/assistant/secrets.dart.example lib/features/assistant/secrets.dart
 ```
 
-Open `lib/geminiAI/secrets.dart` and replace the placeholder with your key.
+Open `lib/features/assistant/secrets.dart` and replace the placeholder with your key.
 This file is git-ignored, so your key is never committed. The app builds and
 runs without it — only the AI features require a valid key.
 
@@ -116,12 +121,14 @@ This needs a paid Apple Developer Program membership, so it is off by default.
    the Services ID, team ID, key ID and key. Deleting an account needs these.
 4. Build with `--dart-define=APPLE_SIGN_IN=true`.
 
+The button shows only on iPhone, so an account made with Apple can't be opened on
+Android.
+
 ### 5. Run
 
 ```bash
-flutter run                       # default device
-flutter run -d chrome             # web
-flutter run -d macos              # macOS desktop
+flutter run                       # the connected phone, simulator or emulator
+flutter test                      # no Firebase project or device needed
 ```
 
 ---
@@ -130,19 +137,30 @@ flutter run -d macos              # macOS desktop
 
 ```
 lib/
-├── authentication/   # Auth flows (email/password, Google) + cubits
-├── geminiAI/         # Gemini chatbot logic (secrets.dart lives here, ignored)
-├── screens/          # App screens (initial, home, FAQ, ...)
-├── server/           # Backend/data access
-├── routes/           # go_router configuration
-├── ui/               # Bloom theme, shared widgets, tab bar, add-task sheet
-├── utils/            # Helpers (e.g. FAQ search)
-├── localStorage/     # SharedPreferences wrappers
-├── constants.dart    # String helpers
-└── main.dart         # App entry point
+├── app/              # go_router routes, tab shell
+├── core/             # Bloom theme and widgets, local storage, logger
+├── features/
+│   ├── account/      # Sign-in, settings, account deletion
+│   ├── assistant/    # Chat, Gemini and OpenAI (secrets.dart lives here, ignored)
+│   ├── health/       # Scores, check-ins, progress, phone health data
+│   ├── help/         # FAQ search
+│   ├── home/         # Home tab
+│   ├── reminders/    # Daily notifications
+│   ├── tasks/        # Tasks, XP, coins and streaks
+│   └── user/         # User record, questionnaire, all Firestore access
+└── main.dart         # Creates the services once and provides them
 ml/
 └── train.py          # Trains the heart model
 ```
+
+Classes get what they need through their constructors, so tests can pass fakes
+(by `implements`) without Firebase. All Firestore access is in
+`features/user/user_repository.dart`, and `FirebaseAuth` is used through
+`features/account/auth_service.dart`.
+
+The phone's health data comes over the `embelia/health` channel, implemented in
+`ios/Runner/AppDelegate.swift` and
+`android/app/src/main/kotlin/com/pratyush/embelia/HealthReader.kt`.
 
 ## The heart model
 
@@ -169,7 +187,7 @@ Know its limits:
 - It is not a medical device.
 
 To train it again: `uv run ml/train.py`. This rewrites
-`lib/utils/heart_model.dart` and the cases the Dart tests check it against.
+`lib/features/health/heart_model.dart` and the cases the Dart tests check it against.
 
 ## Files you must provide locally
 
@@ -181,8 +199,7 @@ them from the steps above after forking:
 | `lib/firebase_options.dart`                  | `flutterfire configure`                   |
 | `android/app/google-services.json`           | `flutterfire configure` / Firebase console|
 | `ios/Runner/GoogleService-Info.plist`        | `flutterfire configure` / Firebase console|
-| `macos/Runner/GoogleService-Info.plist`      | `flutterfire configure` / Firebase console|
-| `lib/geminiAI/secrets.dart`                  | copy from `secrets.dart.example`          |
+| `lib/features/assistant/secrets.dart`        | copy from `secrets.dart.example`          |
 
 ## License
 

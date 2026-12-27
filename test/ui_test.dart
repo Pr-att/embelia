@@ -1,27 +1,28 @@
-import 'package:embelia/authentication/cubit/user_data_firebase_cubit.dart';
-import 'package:embelia/geminiAI/chat_bot_cubit.dart';
-import 'package:embelia/routes/router.dart';
-import 'package:embelia/screens/InitialScreen/initial_screen.dart';
-import 'package:embelia/screens/chat_bot.dart';
-import 'package:embelia/screens/faq/faq.dart';
-import 'package:embelia/screens/faq/faq_provider_cubit.dart';
-import 'package:embelia/screens/homeScreen/open_ai_sheet.dart';
-import 'package:embelia/screens/homeScreen/delete_account_sheet.dart';
-import 'package:embelia/screens/homeScreen/home_view.dart';
-import 'package:embelia/screens/homeScreen/progress_sheet.dart';
-import 'package:embelia/screens/homeScreen/readings_sheet.dart';
-import 'package:embelia/screens/homeScreen/score_sheet.dart';
-import 'package:embelia/screens/homeScreen/settings_sheet.dart';
-import 'package:embelia/screens/user_health_profile.dart';
-import 'package:embelia/ui/add_task_sheet.dart';
-import 'package:embelia/ui/app_shell.dart';
-import 'package:embelia/ui/bloom.dart';
-import 'package:embelia/utils/check_ins.dart';
-import 'package:embelia/utils/faq_search.dart';
-import 'package:embelia/utils/health_score.dart';
-import 'package:embelia/utils/heart_score.dart';
-import 'package:embelia/utils/notification_service.dart';
-import 'package:embelia/utils/score_engine.dart';
+import 'package:embelia/features/health/phone_health.dart';
+import 'package:embelia/features/user/user_cubit.dart';
+import 'package:embelia/features/assistant/chat_cubit.dart';
+import 'package:embelia/app/router.dart';
+import 'package:embelia/features/account/sign_in_screen.dart';
+import 'package:embelia/features/assistant/chat_screen.dart';
+import 'package:embelia/features/help/help_screen.dart';
+import 'package:embelia/features/help/help_cubit.dart';
+import 'package:embelia/features/assistant/open_ai_sheet.dart';
+import 'package:embelia/features/account/delete_account_sheet.dart';
+import 'package:embelia/features/home/home_view.dart';
+import 'package:embelia/features/health/progress_sheet.dart';
+import 'package:embelia/features/health/readings_sheet.dart';
+import 'package:embelia/features/health/score_sheet.dart';
+import 'package:embelia/features/account/settings_sheet.dart';
+import 'package:embelia/features/user/questionnaire_screen.dart';
+import 'package:embelia/features/tasks/add_task_sheet.dart';
+import 'package:embelia/app/app_shell.dart';
+import 'package:embelia/core/bloom.dart';
+import 'package:embelia/features/health/check_ins.dart';
+import 'package:embelia/features/help/faq_search.dart';
+import 'package:embelia/features/health/health_score.dart';
+import 'package:embelia/features/health/heart_score.dart';
+import 'package:embelia/features/reminders/reminder_service.dart';
+import 'package:embelia/features/tasks/score_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -59,47 +60,28 @@ final _tasks = [
   _task('f', 'Call a friend', -30, status: TaskStatus.missed),
 ];
 
-final _data = UserDataFirebaseLoaded(
+final _data = UserLoaded(
     health: HealthScore.from(healthy),
-    totalTask: 5,
     streak: 6,
     longestStreak: 9,
     prizeMoney: 240,
-    xp: 860,
-    taskName: '',
-    isTaskComplete: false,
-    time: null,
-    currentTime: null);
+    xp: 860);
 
-UserDataFirebaseLoaded _checkedIn(int days) => UserDataFirebaseLoaded(
+UserLoaded _checkedIn(int days) => UserLoaded(
     health: HealthScore.from(healthy),
     checkIns: CheckIns.from(checkIns(DateTime.now(), [
       for (var i = 0; i < days; i++) (i.isEven ? 8 : 5, 30, i.isEven ? 5 : 2)
     ])),
-    totalTask: 5,
     streak: 6,
     longestStreak: 9,
     prizeMoney: 240,
-    xp: 860,
-    taskName: '',
-    isTaskComplete: false,
-    time: null,
-    currentTime: null);
+    xp: 860);
 
-final _oldProfile = UserDataFirebaseLoaded(
-    health: null,
-    totalTask: 5,
-    streak: 6,
-    longestStreak: 9,
-    prizeMoney: 240,
-    xp: 860,
-    taskName: '',
-    isTaskComplete: false,
-    time: null,
-    currentTime: null);
+final _oldProfile = UserLoaded(
+    health: null, streak: 6, longestStreak: 9, prizeMoney: 240, xp: 860);
 
 Widget home(
-        {UserDataFirebaseLoaded? data,
+        {UserLoaded? data,
         List<TaskRecord>? tasks,
         bool failed = false,
         Future<void> Function(String)? onComplete,
@@ -134,7 +116,7 @@ Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
         onGoogle: () {},
         onApple: () {});
 
-Widget chat(List<ChatMessage> messages, ChatBotState state,
+Widget chat(List<ChatMessage> messages, ChatState state,
         {ValueChanged<String>? onSend}) =>
     ChatView(
         messages: messages,
@@ -195,18 +177,13 @@ final screens = <String, Widget Function()>{
   'home_measured': () => inShell(
       0,
       home(
-          data: UserDataFirebaseLoaded(
+          data: UserLoaded(
               health: HealthScore.from(healthy),
               lostStreak: 6,
-              totalTask: 5,
               streak: 0,
               longestStreak: 9,
               prizeMoney: 240,
-              xp: 860,
-              taskName: '',
-              isTaskComplete: false,
-              time: null,
-              currentTime: null),
+              xp: 860),
           tasks: _tasks,
           measured: _measured)),
   'home_no_score': () => inShell(0, home(data: _oldProfile, tasks: _tasks)),
@@ -227,13 +204,12 @@ final screens = <String, Widget Function()>{
   'home_loading': () => inShell(0, home()),
   'home_failed': () => inShell(0, home(failed: true)),
   'home_empty': () => inShell(0, home(data: _data, tasks: const [])),
-  'chat_empty': () => inShell(1, chat(const [], ChatBotInitial())),
-  'chat': () => inShell(1, chat(_talk, ChatBotLoading())),
+  'chat_empty': () => inShell(1, chat(const [], ChatIdle())),
+  'chat': () => inShell(1, chat(_talk, ChatLoading())),
   'chat_error': () =>
-      inShell(1, chat(_talk, ChatBotError("I couldn't reply just now."))),
-  'chat_listening': () =>
-      inShell(1, chat(const [], ChatBotListening('I feel'))),
-  'help': () => inShell(2, const FAQ()),
+      inShell(1, chat(_talk, ChatFailed("I couldn't reply just now."))),
+  'chat_listening': () => inShell(1, chat(const [], ChatListening('I feel'))),
+  'help': () => inShell(2, const HelpScreen()),
   'questions': () => HealthQuestionnaire(onFinish: (_) async {}),
   'add_task': () => sheet(AddTaskForm(onAdd: (_, __, ___) {})),
   'settings': () => sheet(SettingsView(
@@ -243,8 +219,8 @@ final screens = <String, Widget Function()>{
       signingOut: false,
       onReminder: (_, on) async => on,
       onSignOut: () {},
-      appleHealth: true,
-      onAppleHealth: (on) async => on,
+      phoneHealth: true,
+      onPhoneHealth: (on) async => on,
       ownAi: false,
       onAssistant: () {},
       onDelete: () {})),
@@ -260,7 +236,7 @@ final screens = <String, Widget Function()>{
 };
 
 Widget app(Widget screen, {double text = 1}) => BlocProvider(
-      create: (_) => FaqProviderCubit(),
+      create: (_) => HelpCubit(FaqSearch.instance),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: Bloom.theme,
@@ -403,6 +379,31 @@ void main() {
     await settle(tester);
     expect(tried, ['secret12']);
     expect(find.text("That password isn't right."), findsOneWidget);
+  });
+
+  testWidgets("settings say so when the phone's health app can't connect",
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        theme: Bloom.theme,
+        home: Scaffold(
+            body: SettingsView(
+                name: 'Alex',
+                email: 'alex@example.com',
+                reminders: const {},
+                signingOut: false,
+                onReminder: (_, on) async => on,
+                onSignOut: () {},
+                phoneHealth: false,
+                onPhoneHealth: (_) async => false,
+                ownAi: false,
+                onAssistant: () {},
+                onDelete: () {}))));
+    await tester.tap(find.text(PhoneHealth.label));
+    await tester.pumpAndSettle();
+    expect(find.text(PhoneHealth.refused), findsOneWidget);
+    expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile).first).value,
+        false);
   });
 
   testWidgets('progress shows the touched day', (tester) async {
@@ -566,7 +567,7 @@ void main() {
     phone(tester, const Size(390, 844));
     final sent = <String>[];
     await tester.pumpWidget(
-        app(inShell(1, chat(const [], ChatBotInitial(), onSend: sent.add))));
+        app(inShell(1, chat(const [], ChatIdle(), onSend: sent.add))));
     await settle(tester);
     await tester.tap(find.byTooltip('Send'));
     await tester.enterText(find.byType(TextField), '  hello  ');
@@ -634,13 +635,12 @@ void main() {
   test('the first screen is known before navigating', () async {
     Future<String> open(Future<bool> Function() check, {bool ready = false}) =>
         firstScreen(profileReady: ready, check: check);
-    expect(await open(() async => true), MyAppRouteConstants.homeScreen);
-    expect(await open(() async => false), MyAppRouteConstants.userHeathProfile);
-    expect(await open(() async => throw 'offline'),
-        MyAppRouteConstants.homeScreen);
+    expect(await open(() async => true), Routes.home);
+    expect(await open(() async => false), Routes.questionnaire);
+    expect(await open(() async => throw 'offline'), Routes.home);
     // A finished profile opens home without asking the server.
-    expect(await open(() => fail('should not check'), ready: true),
-        MyAppRouteConstants.homeScreen);
+    expect(
+        await open(() => fail('should not check'), ready: true), Routes.home);
   });
 
   test('time left reads naturally', () {

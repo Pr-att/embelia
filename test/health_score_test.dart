@@ -1,4 +1,4 @@
-import 'package:embelia/utils/health_score.dart';
+import 'package:embelia/features/health/health_score.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const healthy = <String, dynamic>{
