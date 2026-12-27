@@ -3,7 +3,6 @@ import 'package:embelia/localStorage/local_storage.dart';
 import 'package:embelia/routes/router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 part 'auth_init_state.dart';
 
@@ -18,42 +17,17 @@ class AuthInitCubit extends Cubit<AuthInitState> {
       required BuildContext context,
       required String name}) async {
     emit(AuthInitSignUpLoading());
-    await _auth
-        .createUserWithEmailAndPassword(email: email, password: password)
-        .then((value) async {
-      emit(AuthInitSignedUp());
+    try {
+      await _auth.createUserWithEmailAndPassword(
+          email: email, password: password);
       await LocalStorage.setString('email', email);
       await LocalStorage.setString('name', name);
-      if (context.mounted) {
-        GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen);
-      }
-    }).catchError((e) {
-      switch (e.code) {
-        case 'email-already-in-use':
-          emit(AuthInitSignedUpError('Email already in use'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-          break;
-        case 'invalid-email':
-          emit(AuthInitSignedUpError('Invalid email'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-          break;
-        case 'weak-password':
-          emit(AuthInitSignedUpError('Weak password'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-          break;
-        default:
-          emit(AuthInitSignedUpError('Something went wrong'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-      }
-    });
+      // Still loading until the next screen is known.
+      if (context.mounted) await openApp(context);
+      emit(AuthInitSignedUp());
+    } catch (e) {
+      emit(AuthInitSignedUpError(_message(e)));
+    }
   }
 
   Future<void> signInUsingEmailPassword(
@@ -61,34 +35,29 @@ class AuthInitCubit extends Cubit<AuthInitState> {
       required String password,
       required BuildContext context}) async {
     emit(AuthInitSignInLoading());
-    await _auth
-        .signInWithEmailAndPassword(email: email, password: password)
-        .then((value) async {
-      emit(AuthInitSignedIn());
+    try {
+      await _auth.signInWithEmailAndPassword(email: email, password: password);
       await LocalStorage.setString('email', email);
-      if (context.mounted) {
-        GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen);
-      }
-    }).catchError((e) {
-      switch (e.code) {
-        case 'user-not-found':
-          emit(AuthInitSignedInError('User not found'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-          break;
-        case 'wrong-password':
-          emit(AuthInitSignedInError('Wrong password'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-          break;
-        default:
-          emit(AuthInitSignedInError('Something went wrong'));
-          Future.delayed(const Duration(seconds: 2), () {
-            emit(AuthInitInitial());
-          });
-      }
-    });
+      // Still loading until the next screen is known.
+      if (context.mounted) await openApp(context);
+      emit(AuthInitSignedIn());
+    } catch (e) {
+      emit(AuthInitSignedInError(_message(e)));
+    }
   }
+
+  String _message(Object e) =>
+      switch (e is FirebaseAuthException ? e.code : '') {
+        'email-already-in-use' => 'That email already has an account',
+        'invalid-email' => 'Enter a valid email',
+        'weak-password' => 'Choose a stronger password',
+        // Firebase now reports invalid-credential for both of the older codes.
+        'invalid-credential' ||
+        'user-not-found' ||
+        'wrong-password' =>
+          'Email or password is incorrect',
+        'network-request-failed' => 'No connection. Check your internet.',
+        'too-many-requests' => 'Too many attempts. Try again in a few minutes.',
+        _ => 'Something went wrong. Please try again.',
+      };
 }

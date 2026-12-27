@@ -5,71 +5,110 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:embelia/authentication/user_auth.dart';
 import 'package:embelia/geminiAI/secrets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
-import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 part 'chat_bot_state.dart';
 
+class ChatMessage {
+  const ChatMessage(this.text, {required this.fromUser});
+  final String text;
+  final bool fromUser;
+}
+
 class ChatBotCubit extends Cubit<ChatBotState> {
   final SpeechToText _speechToText = SpeechToText();
   Map<String, dynamic> userData = {};
-  String lastWords = '';
+
+  /// The conversation so far, oldest first.
+  final List<ChatMessage> messages = [];
+
+  /// Bumped by [reset] so a reply still in flight can't land in the next
+  /// user's conversation.
+  int _session = 0;
   ChatBotCubit() : super(ChatBotInitial());
 
-  Future<String?> main(String apiKey, lastWords) async {
+  /// Forgets the conversation and health data. Call when the user signs out.
+  void reset() {
+    _session++;
+    messages.clear();
+    userData = {};
+    emit(ChatBotInitial());
+  }
+
+  /// Sends [text] to the assistant. [spoken] marks a voice question, whose
+  /// reply is read aloud.
+  Future<void> send(String text, {bool spoken = false}) {
+    messages.add(ChatMessage(text, fromUser: true));
+    return _reply(spoken);
+  }
+
+  /// Asks again after an error, without repeating the user's message.
+  Future<void> retry() => _reply(false);
+
+  Future<void> _reply(bool spoken) async {
+    final session = _session;
     emit(ChatBotLoading());
     try {
-      final model = GenerativeModel(model: 'gemini-2.5-flash', apiKey: apiKey);
-      final prompt = lastWords +
-          " " +
-          "(Please answer only if the question is related to physical and mental health or similar topics.)" +
-          " " +
-          "(This is the UserData: $userData, if you want to use it.)";
-      final content = [Content.text(prompt)];
-      debugPrint("Prompt: $prompt");
-      await model.generateContent(content).then((value) {
-        emit(ChatBotLoaded(value.text ?? ""));
-        return value.text;
-      });
+      final model = GenerativeModel(
+        model: 'gemini-2.5-flash',
+        apiKey: apiKey,
+        systemInstruction: Content.system(
+            'You are the health assistant in the Embelia app. Only answer '
+            'questions about physical and mental health or closely related '
+            'topics, and politely decline anything else. Reply in plain text '
+            'without markdown, in a few short sentences. If the user may be in '
+            'danger, tell them to contact local emergency services now. '
+            "The user's health profile, to use when relevant: $userData"),
+      );
+      final response = await model.generateContent([
+        for (final m in messages)
+          m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]),
+      ]);
+      if (session != _session) return;
+      final reply = (response.text ?? '').replaceAll('**', '').trim();
+      if (reply.isEmpty) throw StateError('empty reply');
+      messages.add(ChatMessage(reply, fromUser: false));
+      emit(ChatBotLoaded(reply, spoken: spoken));
     } catch (e) {
-      emit(ChatBotError(e.toString()));
+      debugPrint('Assistant failed: $e');
+      if (session != _session) return;
+      emit(ChatBotError("I couldn't reply just now. Check your connection."));
     }
-    return null;
   }
 
   Future<Map<String, dynamic>> getRecommendationTasks() async {
     try {
       final model = GenerativeModel(model: 'gemini-2.5-flash', apiKey: apiKey);
       final prompt = '''
-You are a board-certified health and wellness expert with clinical training in
-preventive medicine, exercise physiology, nutrition, sleep science, and
-behavioral and mental health. Carefully analyze the following individual's
-health profile and identify their most significant modifiable risk factors and
-deficits:
+You are a warm, encouraging wellness coach. Here is someone's health profile:
 
 $userData
 
-Based on that clinical analysis, prescribe exactly three (3) high-impact,
-evidence-based wellness tasks that together target this person's most pressing
-physical and mental-health needs. Prioritize by expected health benefit, and
-make each task specific, measurable, and tailored to this individual — reflect
-their age, sleep, activity level, stress, diet, habits, and any conditions —
-rather than giving generic advice.
+Work out which three habits would help this person most, then turn each into one
+small task they can finish today. Choose tasks that suit their age, sleep,
+activity, stress, diet, habits and any conditions, and that are safe for them.
 
 For each task provide:
-- "taskName": a concise, actionable task title (a short string)
-- "taskLength": the estimated time to complete it in whole hours (an integer, minimum 1)
+- "taskName": 2 to 6 everyday words, starting with a verb, like a friend's
+  suggestion. One simple action, with a number only if it helps. No medical or
+  technical words. Never mention a condition, diagnosis or drug, because other
+  people may see the screen.
+- "taskLength": how many hours from now they have to do it, as a whole number
+  from 1 to 12. Allow enough time for the task to fit into their day.
 
-Return ONLY a raw JSON array in EXACTLY this shape — no markdown, no code
-fences, no comments, and no text before or after:
-[{"taskName": "Example 1", "taskLength": 3}, {"taskName": "Example 2", "taskLength": 2}, {"taskName": "Example 3", "taskLength": 1}]
+Good names: "Skip one cigarette today", "Walk for 10 minutes",
+"Text a friend you miss", "Put your phone away by 10".
+Bad names: "Initiate a smoking cessation protocol", "Practice sleep hygiene".
+Write new ones that fit this person instead of copying the good names.
+
+Return ONLY a raw JSON array of exactly three tasks in this shape, with no
+markdown, code fences, comments or other text:
+[{"taskName": "...", "taskLength": 3}, {"taskName": "...", "taskLength": 8}, {"taskName": "...", "taskLength": 1}]
 ''';
       final content = [Content.text(prompt)];
       Map<String, dynamic> task = {};
       await model.generateContent(content).then((value) async {
-        debugPrint(value.text.toString());
         // gemini-2.5-flash is a thinking model and often wraps the JSON in a
         // ```json ... ``` fence or surrounding prose; pull out the array so
         // jsonDecode doesn't throw on otherwise-valid output.
@@ -109,36 +148,44 @@ fences, no comments, and no text before or after:
     return text.substring(start, end + 1);
   }
 
-  bool isListening() {
-    emit(ChatBotListening());
-    return _speechToText.isListening;
-  }
-
-  /// This has to happen only once per app
-  void initSpeech() async {
-    await _speechToText.initialize();
-  }
-
-  /// Each time to start a speech recognition session
-  void startListening() async {
-    await _speechToText.listen(onResult: _onSpeechResult);
-  }
-
-  /// Manually stop the active speech recognition session
-  /// Note that there are also timeouts that each platform enforces
-  /// and the SpeechToText plugin supports setting timeouts on the
-  /// listen method.
-  void stopListening() async {
-    await _speechToText.stop();
-  }
-
-  /// This is the callback that the SpeechToText plugin calls when
-  /// the platform returns recognized words.
-  void _onSpeechResult(SpeechRecognitionResult result) {
-    if (result.finalResult) {
-      lastWords = result.recognizedWords;
-      main(apiKey, result.recognizedWords);
+  Future<void> startListening() async {
+    final available = await _speechToText.initialize(
+      // The session can end by itself, for example after a silence.
+      onStatus: (status) {
+        if (status == SpeechToText.doneStatus) _endListening();
+      },
+      onError: (_) => _endListening(),
+    );
+    if (!available) {
+      emit(ChatBotError(
+          'Voice input is off. Allow the microphone in your phone settings.',
+          canRetry: false));
+      return;
     }
+    emit(ChatBotListening());
+    await _speechToText.listen(onResult: (result) {
+      if (state is! ChatBotListening) return;
+      final words = result.recognizedWords;
+      if (result.finalResult && words.trim().isNotEmpty) {
+        send(words, spoken: true);
+      } else {
+        emit(ChatBotListening(words));
+      }
+    });
+  }
+
+  /// Finishes listening and sends what was heard.
+  Future<void> stopListening() => _speechToText.stop();
+
+  /// Stops listening and discards what was heard.
+  Future<void> cancelListening() async {
+    if (state is! ChatBotListening) return;
+    _endListening();
+    await _speechToText.cancel();
+  }
+
+  void _endListening() {
+    if (state is ChatBotListening) emit(ChatBotInitial());
   }
 
   Future<void> getUserDataForGemini() async {
@@ -164,7 +211,6 @@ fences, no comments, and no text before or after:
       final smokingHabits = value.data()!['Smoking Habits'];
       final stressManagement = value.data()!['Stress Management'];
       final weight = value.data()!['Weight'];
-      final email = value.data()!['email'];
       // assessmentScore is the profile score's source of truth; fall back to
       // legacy healthScore for any not-yet-migrated doc.
       final healthScore =
@@ -187,11 +233,9 @@ fences, no comments, and no text before or after:
         "smokingHabits": smokingHabits,
         "stressManagement": stressManagement,
         "weight": weight,
-        "email": email,
         "healthScore": "$healthScore %",
         "name": name
       });
     });
-    debugPrint(userData.toString());
   }
 }

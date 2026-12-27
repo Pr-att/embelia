@@ -18,7 +18,8 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
   (`gemini-2.5-flash`).
 - 🗣️ **Voice** — speech-to-text input and text-to-speech responses.
 - ❓ **FAQ search** — on-device search over a FAQ knowledge base.
-- 🎨 **Polished UI** — custom fonts, Lottie animations, and theming.
+- 🎨 **Bloom design** — one font family, colour blocks and a daisy that opens as
+  your wellness score rises. Shared pieces live in `lib/ui/bloom.dart`.
 
 ## Tech stack
 
@@ -103,14 +104,12 @@ lib/
 ├── authentication/   # Auth flows (email/password, Google) + cubits
 ├── geminiAI/         # Gemini chatbot logic (secrets.dart lives here, ignored)
 ├── screens/          # App screens (initial, home, FAQ, ...)
-├── services/         # App services
 ├── server/           # Backend/data access
 ├── routes/           # go_router configuration
-├── widgets/          # Reusable widgets
-├── buttons/          # Custom button widgets
+├── ui/               # Bloom theme, shared widgets, tab bar, add-task sheet
 ├── utils/            # Helpers (e.g. FAQ search)
 ├── localStorage/     # SharedPreferences wrappers
-├── constants.dart    # Colors, theme, shared constants
+├── constants.dart    # String helpers
 └── main.dart         # App entry point
 ```
 

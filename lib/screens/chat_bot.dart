@@ -1,362 +1,365 @@
-import 'package:animate_do/animate_do.dart';
 import 'package:embelia/geminiAI/chat_bot_cubit.dart';
-import 'package:embelia/routes/router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:go_router/go_router.dart';
 
-import '../authentication/user_auth.dart';
-import '../constants.dart';
-import '../widgets/feature_box.dart';
-import '../widgets/pallets.dart';
+import '../ui/bloom.dart';
+import '../utils/constants.dart';
 
 class ChatBot extends StatefulWidget {
   const ChatBot({super.key});
-  static const String id = 'ChatBot';
 
   @override
   State<ChatBot> createState() => _ChatBotState();
 }
 
 class _ChatBotState extends State<ChatBot> {
-  final flutterTts = FlutterTts();
-  late final ChatBotCubit _cubit;
-  String? generatedContent;
-  String? generatedImageUrl;
-  int start = 200;
-  int delay = 200;
+  final _tts = FlutterTts();
+  late final _cubit = context.read<ChatBotCubit>();
+
+  /// The reply being read aloud, if any.
+  String? _speaking;
 
   @override
   void initState() {
     super.initState();
-    _cubit = context.read<ChatBotCubit>();
-    _cubit.initSpeech();
-    _cubit.getUserDataForGemini();
+    _tts.setCompletionHandler(() {
+      if (mounted) setState(() => _speaking = null);
+    });
+    _cubit.getUserDataForGemini().catchError(
+        (Object e) => logger.e('Could not load health profile: $e'));
   }
 
-  Future<void> systemSpeak(String content) async {
-    await flutterTts.speak(content);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The tab stays alive when hidden, so go quiet when the user leaves it.
+    if (!TickerMode.valuesOf(context).enabled) {
+      _tts.stop();
+      _speaking = null;
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _cubit.cancelListening());
+    }
   }
 
   @override
   void dispose() {
-    _cubit.stopListening();
-    flutterTts.stop();
+    _tts.stop();
     super.dispose();
+  }
+
+  Future<void> _speak(String text) async {
+    final stop = _speaking == text;
+    setState(() => _speaking = stop ? null : text);
+    await _tts.stop();
+    if (!stop) await _tts.speak(text);
+  }
+
+  Future<void> _mic(bool listening) async {
+    if (listening) return _cubit.stopListening();
+    setState(() => _speaking = null);
+    await _tts.stop();
+    await _cubit.startListening();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      BlocConsumer<ChatBotCubit, ChatBotState>(
+        listener: (context, state) {
+          if (state is ChatBotLoaded &&
+              state.spoken &&
+              TickerMode.valuesOf(context).enabled) {
+            _speak(state.message);
+          }
+        },
+        builder: (context, state) => ChatView(
+          messages: _cubit.messages,
+          state: state,
+          speaking: _speaking,
+          onSend: _cubit.send,
+          onRetry: _cubit.retry,
+          onSpeak: _speak,
+          onMic: () => _mic(state is ChatBotListening),
+        ),
+      );
+}
+
+class ChatView extends StatefulWidget {
+  const ChatView(
+      {super.key,
+      required this.messages,
+      required this.state,
+      required this.speaking,
+      required this.onSend,
+      required this.onRetry,
+      required this.onSpeak,
+      required this.onMic});
+
+  final List<ChatMessage> messages;
+  final ChatBotState state;
+  final String? speaking;
+  final ValueChanged<String> onSend;
+  final VoidCallback onRetry;
+  final ValueChanged<String> onSpeak;
+  final VoidCallback onMic;
+
+  @override
+  State<ChatView> createState() => _ChatViewState();
+}
+
+class _ChatViewState extends State<ChatView> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+
+  static const _starters = ['Plan my day', 'Help me sleep', 'I feel stressed'];
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _send(String text) {
+    if (text.trim().isEmpty || widget.state is ChatBotLoading) return;
+    _input.clear();
+    widget.onSend(text.trim());
+    if (_scroll.hasClients) {
+      _scroll.animateTo(0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: MyColor.primaryColor,
-        title: BounceInDown(
-          child: Text(
-            'Hello ${UserAuth().userName.toString().toTitleCase()}',
-            style: const TextStyle(
-                fontFamily: 'OpenSans',
-                fontWeight: FontWeight.bold,
-                fontSize: 20),
-          ),
+    final side = gutter(context);
+    return Column(children: [
+      BlockHeader(
+        color: Bloom.mint,
+        child: SizedBox(
+          height: 84,
+          child: Stack(clipBehavior: Clip.none, children: [
+            const Positioned(right: -14, top: -34, child: Flower(size: 150)),
+            Align(
+              alignment: const Alignment(-1, 0.1),
+              child:
+                  Text('Assistant', style: Bloom.title.copyWith(fontSize: 30)),
+            ),
+          ]),
         ),
-        leading: IconButton(
-          onPressed: () {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen);
-          },
-          icon: const Icon(Icons.arrow_back),
-        ),
-        centerTitle: true,
       ),
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // virtual assistant picture
-            const SizedBox(
-              height: 20,
-            ),
-            ZoomIn(
-              child: Stack(
-                children: [
-                  SizedBox(
-                    height: 123,
-                    child: SvgPicture.asset(
-                      'assets/images/Google-Ai-Gemini.svg',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // chat bubble
-            FadeInRight(
-              child: Visibility(
-                visible: generatedImageUrl == null,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  margin: const EdgeInsets.symmetric(horizontal: 40).copyWith(
-                    top: 30,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: Pallete.borderColor,
-                    ),
-                    borderRadius: BorderRadius.circular(20).copyWith(
-                      topLeft: Radius.zero,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10.0),
-                    child: BlocBuilder<ChatBotCubit, ChatBotState>(
-                      builder: (context, state) {
-                        if (state is ChatBotLoaded) {
-                          generatedContent = state.message;
-                          systemSpeak(generatedContent!);
-                        } else if (state is ChatBotError) {
-                          generatedContent = null;
-                        } else if (state is ChatBotListening) {
-                          generatedContent = 'Listening...';
-                        } else if (state is ChatBotLoading) {
-                          generatedContent =
-                              'Generating Appropriate Response...';
-                        } else {
-                          if (DateTime.now().hour < 12) {
-                            return Text(
-                              generatedContent == null
-                                  ? 'Good Morning, what task can I do for you?'
-                                  : generatedContent!,
-                              style: TextStyle(
-                                fontFamily: 'Cera Pro',
-                                color: Pallete.mainFontColor,
-                                fontSize: generatedContent == null ? 25 : 18,
-                              ),
-                            );
-                          } else if (DateTime.now().hour < 16) {
-                            return Text(
-                              generatedContent == null
-                                  ? 'Good Afternoon, what task can I do for you?'
-                                  : generatedContent!,
-                              style: TextStyle(
-                                fontFamily: 'Cera Pro',
-                                color: Pallete.mainFontColor,
-                                fontSize: generatedContent == null ? 25 : 18,
-                              ),
-                            );
-                          } else {
-                            return Text(
-                              generatedContent == null
-                                  ? 'Good Evening, what task can I do for you?'
-                                  : generatedContent!,
-                              style: TextStyle(
-                                fontFamily: 'Cera Pro',
-                                color: Pallete.mainFontColor,
-                                fontSize: generatedContent == null ? 25 : 18,
-                              ),
-                            );
-                          }
-                        }
-                        return Text(
-                          generatedContent == null
-                              ? 'Good Morning, what task can I do for you?'
-                              : generatedContent!,
-                          style: TextStyle(
-                            fontFamily: 'Cera Pro',
-                            color: Pallete.mainFontColor,
-                            fontSize: generatedContent == null ? 25 : 18,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (generatedImageUrl != null)
-              Padding(
-                padding: const EdgeInsets.all(10.0),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.network(generatedImageUrl!),
-                ),
-              ),
-            SlideInLeft(
-              child: Visibility(
-                visible: generatedContent == null && generatedImageUrl == null,
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  alignment: Alignment.centerLeft,
-                  margin: const EdgeInsets.only(top: 10, left: 22),
-                  child: const Text(
-                    'Here are a few features',
-                    style: TextStyle(
-                      fontFamily: 'OpenSans',
-                      color: Pallete.mainFontColor,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // features list
-            Visibility(
-              visible: generatedContent == null && generatedImageUrl == null,
-              child: Column(
-                children: [
-                  SlideInLeft(
-                    delay: Duration(milliseconds: start),
-                    child: const FeatureBox(
-                      color: Pallete.firstSuggestionBoxColor,
-                      headerText: 'Smart Assistant',
-                      descriptionText:
-                          'A smarter way to stay organized and informed with Gemini AI',
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  SlideInLeft(
-                    delay: Duration(milliseconds: start + delay),
-                    child: Stack(
-                      children: [
-                        const FeatureBox(
-                          color: Pallete.secondSuggestionBoxColor,
-                          headerText: 'Image Generation',
-                          descriptionText:
-                              'Get inspired and stay creative with your personal assistant powered by Gemini AI',
-                        ),
-                        Positioned(
-                          top: -15,
-                          right: 10,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 500),
-                            transform: Matrix4.rotationZ(0.5),
-                            child: GestureDetector(
-                              child: SvgPicture.asset(
-                                'assets/images/premium.svg',
-                                height: 45,
-                              ),
-                              onTap: () {
-                                // Show that it is a premium feature as showDialog, and of minimum size
-                                showDialog(
-                                  context: context,
-                                  builder: (context) {
-                                    return AlertDialog(
-                                      // design it as a faded box
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.8),
+      Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: widget.messages.isEmpty && widget.state is! ChatBotError
+              ? _empty(side)
+              : _conversation(side),
+        ),
+      ),
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+            side, 8, side, MediaQuery.paddingOf(context).bottom + 12),
+        child: _composer(),
+      ),
+    ]);
+  }
 
-                                      title: const Text('Premium Feature'),
-                                      content: const Text(
-                                          'This feature is only available to premium users'),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () {
-                                            Navigator.of(context).pop();
-                                          },
-                                          child: const Text('Close'),
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
+  Widget _empty(double side) => Center(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(horizontal: side, vertical: 16),
+          child: Column(children: [
+            const Text('How are you feeling today?',
+                textAlign: TextAlign.center, style: Bloom.title),
+            const SizedBox(height: 8),
+            const Text('Type below, or tap the microphone and talk.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 16,
+                    fontStyle: FontStyle.italic,
+                    color: Bloom.muted)),
+            const SizedBox(height: 22),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final s in _starters)
+                  PressScale(
+                    child: TextButton(
+                      onPressed: () => _send(s),
+                      style: TextButton.styleFrom(
+                          backgroundColor: Bloom.butter,
+                          padding: const EdgeInsets.symmetric(horizontal: 18)),
+                      child: Text(s),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  SlideInLeft(
-                    delay: Duration(milliseconds: start + 2 * delay),
-                    child: const FeatureBox(
-                      color: Pallete.thirdSuggestionBoxColor,
-                      headerText: 'Smart Voice Assistant',
-                      descriptionText:
-                          'Get the best of both worlds with a voice assistant powered Gemini AI',
-                    ),
-                  ),
-                ],
-              ),
-            )
-          ],
+              ],
+            ),
+          ]),
         ),
-      ),
-      floatingActionButton: ZoomIn(
-        delay: Duration(milliseconds: start + 3 * delay),
-        child: FloatingActionButton(
-          backgroundColor: Pallete.firstSuggestionBoxColor,
-          onPressed: () {
-            // If not yet listening for speech start, otherwise stop
-            _cubit.isListening()
-                ? _cubit.stopListening()
-                : flutterTts.stop().then((value) => _cubit.startListening());
-          },
-          tooltip: 'Listen',
-          child: BlocBuilder<ChatBotCubit, ChatBotState>(
-            builder: (context, state) {
-              if (state is ChatBotInitial) {
-                return const Icon(
-                  Icons.mic,
-                  color: Colors.black,
-                );
-              } else if (state is ChatBotListening) {
-                return const CircularProgressIndicator();
-              } else if (state is ChatBotLoaded) {
-                return const Icon(Icons.mic);
-              } else if (state is ChatBotError) {
-                return const Icon(Icons.mic_off);
-              }
-              return const Icon(Icons.mic);
-            },
-          ),
-        ),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        selectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.bold, fontFamily: 'OpenSans'),
-        unselectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.bold, fontFamily: 'OpenSans'),
-        landscapeLayout: BottomNavigationBarLandscapeLayout.linear,
-        elevation: 10,
-        currentIndex: 1,
-        backgroundColor: MyColor.lightGreyShade, // Set the background color
-        selectedItemColor: Colors
-            .orangeAccent.shade400, // Color of selected item's icon and label
-        unselectedItemColor:
-            Colors.grey, // Color of unselected item's icon and label
-        selectedFontSize: 14, // Font size of the selected item's label
-        unselectedFontSize: 12, // Font size of unselected items' labels
-        type: BottomNavigationBarType.fixed, // Fixed type for a stable layout
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home),
-            label: "Home",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.chat_rounded),
-            label: "Chat",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.question_answer),
-            label: "Help",
-            tooltip: "FAQ",
-          ),
-        ],
-        onTap: (index) {
-          if (index == 0) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.homeScreen);
+      );
+
+  Widget _conversation(double side) {
+    final messages = widget.messages;
+    final state = widget.state;
+    final Widget? tail = switch (state) {
+      ChatBotLoading() => const _Bubble(
+          color: Bloom.mist, fromUser: false, child: FlowerSpinner(size: 30)),
+      ChatBotError(:final message, :final canRetry) => Notice(message,
+          action: canRetry ? 'Try again' : null, onAction: widget.onRetry),
+      _ => null,
+    };
+    // Reversed so new messages stay in view; shrink-wrapped so a short chat
+    // starts at the top.
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ListView.builder(
+        controller: _scroll,
+        reverse: true,
+        shrinkWrap: true,
+        padding: EdgeInsets.fromLTRB(side, 20, side, 8),
+        itemCount: messages.length + (tail == null ? 0 : 1),
+        itemBuilder: (_, i) {
+          if (tail != null) {
+            if (i == 0) {
+              return Entrance(key: ValueKey(state.runtimeType), child: tail);
+            }
+            i--;
           }
-          if (index == 1) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.chatBotScreen);
-          }
-          if (index == 2) {
-            GoRouter.of(context).goNamed(MyAppRouteConstants.kFAQ);
-          }
+          final index = messages.length - 1 - i;
+          return Entrance(
+              key: ValueKey(index), child: _message(messages[index]));
         },
       ),
     );
   }
+
+  Widget _message(ChatMessage m) {
+    if (m.fromUser) {
+      return _Bubble(
+        color: Bloom.blue,
+        fromUser: true,
+        child: Text(m.text,
+            style: const TextStyle(
+                fontSize: 16,
+                height: 1.4,
+                fontWeight: FontWeight.w500,
+                color: Colors.white)),
+      );
+    }
+    final speaking = widget.speaking == m.text;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _Bubble(
+        color: Bloom.mist,
+        fromUser: false,
+        child: SelectableText(m.text,
+            style: const TextStyle(fontSize: 16, height: 1.5)),
+      ),
+      TextButton.icon(
+        onPressed: () => widget.onSpeak(m.text),
+        style: TextButton.styleFrom(
+            foregroundColor: Bloom.blue,
+            textStyle: const TextStyle(
+                fontFamily: Bloom.font,
+                fontSize: 15,
+                fontWeight: FontWeight.w700)),
+        icon: Icon(speaking ? Icons.stop_rounded : Icons.volume_up_outlined,
+            size: 20),
+        label: Text(speaking ? 'Stop' : 'Read aloud'),
+      ),
+      const SizedBox(height: 6),
+    ]);
+  }
+
+  Widget _composer() {
+    final state = widget.state;
+    final listening = state is ChatBotListening;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+          color: listening ? Bloom.butter : Bloom.mist,
+          borderRadius: BorderRadius.circular(30)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Expanded(
+          child: listening
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  child: Text(state.words.isEmpty ? 'Listening' : state.words,
+                      style: const TextStyle(
+                          fontSize: 16, fontStyle: FontStyle.italic)),
+                )
+              : TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: _send,
+                  decoration: const InputDecoration(
+                    hintText: 'Ask anything',
+                    filled: false,
+                    focusedBorder: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.fromLTRB(16, 13, 8, 13),
+                  ),
+                ),
+        ),
+        IconButton(
+          tooltip: listening ? 'Finish' : 'Speak',
+          onPressed: state is ChatBotLoading ? null : widget.onMic,
+          icon: Icon(listening ? Icons.stop_rounded : Icons.mic_none_rounded),
+          style: IconButton.styleFrom(
+              fixedSize: const Size(48, 48),
+              backgroundColor: listening ? Bloom.ink : null,
+              foregroundColor: listening ? Colors.white : Bloom.muted),
+        ),
+        if (!listening) ...[
+          const SizedBox(width: 2),
+          PressScale(
+            child: IconButton(
+              tooltip: 'Send',
+              onPressed:
+                  state is ChatBotLoading ? null : () => _send(_input.text),
+              icon: const Icon(Icons.arrow_upward_rounded),
+              style: IconButton.styleFrom(
+                  fixedSize: const Size(48, 48),
+                  backgroundColor: Bloom.blue,
+                  foregroundColor: Colors.white),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble(
+      {required this.color, required this.fromUser, required this.child});
+  final Color color;
+  final bool fromUser;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: fromUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          margin: EdgeInsets.fromLTRB(
+              fromUser ? 44 : 0, 0, fromUser ? 0 : 24, fromUser ? 12 : 0),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(28),
+              topRight: const Radius.circular(28),
+              bottomLeft: Radius.circular(fromUser ? 28 : 8),
+              bottomRight: Radius.circular(fromUser ? 8 : 28),
+            ),
+          ),
+          child: child,
+        ),
+      );
 }
