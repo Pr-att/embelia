@@ -94,7 +94,7 @@ class OpenAi implements AiClient {
               {'role': m.fromUser ? 'user' : 'assistant', 'content': m.text},
           ],
         }),
-      ).timeout(const Duration(seconds: 60));
+      ).timeout(answerWithin);
     } catch (_) {
       throw const OpenAiException(
           "We couldn't reach OpenAI. Check your connection.");

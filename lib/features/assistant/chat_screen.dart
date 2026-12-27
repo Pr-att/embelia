@@ -1,4 +1,5 @@
 import 'package:embelia/features/assistant/chat_cubit.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -33,7 +34,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.didChangeDependencies();
     // The tab stays alive when hidden, so go quiet when the user leaves it.
     if (!TickerMode.valuesOf(context).enabled) {
-      _tts.stop();
+      _quiet();
       _speaking = null;
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _cubit.cancelListening());
@@ -42,21 +43,57 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    _tts.stop();
+    _quiet();
     super.dispose();
   }
 
-  Future<void> _speak(String text) async {
-    final stop = _speaking == text;
-    setState(() => _speaking = stop ? null : text);
+  Future<void> _quiet() async {
+    if (_speaking == null) return;
     await _tts.stop();
-    if (!stop) await _tts.speak(text);
+    // Lets music that was turned down for us come back up.
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await _tts.setSharedInstance(false);
+    }
+  }
+
+  Future<void> _speak(String text) async {
+    final again = _speaking == text;
+    final quiet = _quiet();
+    setState(() => _speaking = again ? null : text);
+    await quiet;
+    if (again) return;
+    // The microphone would hear it, and take the sound away on an iPhone.
+    await _cubit.cancelListening();
+    // Without this an iPhone's silent switch mutes it.
+    await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback,
+        [IosTextToSpeechAudioCategoryOptions.duckOthers]);
+    final phone = PlatformDispatcher.instance.locale.toLanguageTag();
+    for (final language in [_indian(text) ?? phone, phone, 'en-US']) {
+      if (await _tts.setLanguage(language) == 1) break;
+    }
+    // Stopped, or left the chat, in the meantime.
+    if (mounted && _speaking == text) await _tts.speak(text);
+  }
+
+  /// The language of [text] if it is in an Indian script, whose letters an
+  /// English voice skips. The scripts follow each other in Unicode, 128 places
+  /// each.
+  static String? _indian(String text) {
+    const languages = ['hi', 'bn', 'pa', 'gu', 'or', 'ta', 'te', 'kn', 'ml'];
+    for (final rune in text.runes) {
+      final script = (rune - 0x900) >> 7;
+      if (script >= 0 && script < languages.length) {
+        return '${languages[script]}-IN';
+      }
+    }
+    return null;
   }
 
   Future<void> _mic(bool listening) async {
     if (listening) return _cubit.stopListening();
+    await _quiet();
+    if (!mounted) return;
     setState(() => _speaking = null);
-    await _tts.stop();
     await _cubit.startListening();
   }
 

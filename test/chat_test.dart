@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:embelia/features/assistant/chat_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:embelia/features/assistant/ai_client.dart';
 import 'package:embelia/features/assistant/chat_cubit.dart';
 import 'package:embelia/features/assistant/prompt.dart';
@@ -236,5 +240,42 @@ void main() {
       gemini.answer = rubbish;
       expect(await chat.suggestTasks(), isEmpty, reason: rubbish);
     }
+  });
+
+  testWidgets('reads replies aloud in their own language, and stops',
+      (tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('flutter_tts'), (call) async {
+      calls.add('${call.method} ${call.arguments ?? ''}'.trim());
+      return 1;
+    });
+    final gemini = FakeAi('आज जल्दी सोएं');
+    final chat = await _chat(gemini);
+    await chat.send('नींद नहीं आती');
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: BlocProvider.value(value: chat, child: const ChatScreen()))));
+    await tester.pump(const Duration(seconds: 1));
+
+    await tester.tap(find.text('Read aloud'));
+    await tester.pump();
+    await tester.pump();
+    expect(calls, ['setLanguage hi-IN', 'speak आज जल्दी सोएं']);
+
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    await tester.pump();
+    expect(calls.last, 'stop');
+    expect(find.text('Read aloud'), findsOneWidget);
+
+    gemini.answer = 'சீக்கிரம் தூங்குங்கள்';
+    chat.clearChat();
+    await chat.send('தூக்கம் வரவில்லை');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Read aloud'));
+    await tester.pump();
+    await tester.pump();
+    expect(calls, contains('setLanguage ta-IN'));
   });
 }
