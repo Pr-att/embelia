@@ -19,7 +19,8 @@ class NotificationServices {
       iOS: _iosInitializationSettings,
     );
 
-    await _flutterLocalNotificationsPlugin.initialize(initializationSettings);
+    await _flutterLocalNotificationsPlugin.initialize(
+        settings: initializationSettings);
   }
 
   Future sendNotification(String title, String body) async {
@@ -31,7 +32,10 @@ class NotificationServices {
             icon: 'background'),
         iOS: DarwinNotificationDetails());
     await _flutterLocalNotificationsPlugin.show(
-        0, title, body, notificationDetails);
+        id: 0,
+        title: title,
+        body: body,
+        notificationDetails: notificationDetails);
   }
 
   Future scheduleNotification(String title, String body) async {
@@ -43,7 +47,12 @@ class NotificationServices {
             icon: 'background'),
         iOS: DarwinNotificationDetails());
     await _flutterLocalNotificationsPlugin.periodicallyShow(
-        0, title, body, RepeatInterval.hourly, notificationDetails);
+        id: 0,
+        title: title,
+        body: body,
+        repeatInterval: RepeatInterval.hourly,
+        notificationDetails: notificationDetails,
+        androidScheduleMode: AndroidScheduleMode.exact);
   }
 
   Future cancelNotification() async {
