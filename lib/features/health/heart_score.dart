@@ -46,8 +46,8 @@ class HeartScore {
 
   /// Null without a habits score, or when something has to be estimated for a
   /// person the model never learned about.
-  static HeartScore? from(Map<String, dynamic> answers) {
-    final habits = HealthScore.from(answers);
+  static HeartScore? from(Map<String, dynamic> answers, {DateTime? now}) {
+    final habits = HealthScore.from(answers, now: now);
     if (habits == null) return null;
     final tests = readings(answers);
     double? number(String id) => (tests[id] as num?)?.toDouble();

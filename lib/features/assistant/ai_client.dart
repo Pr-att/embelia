@@ -4,8 +4,12 @@ class ChatMessage {
   final bool fromUser;
 }
 
+/// The AI company itself refused to answer.
+class AiRefused implements Exception {}
+
 /// An AI company the assistant can ask.
 abstract interface class AiClient {
-  /// The reply to [messages], oldest first.
+  /// The reply to [messages], oldest first. Throws [AiRefused] if there won't be
+  /// one.
   Future<String> ask(List<ChatMessage> messages, {String? instructions});
 }

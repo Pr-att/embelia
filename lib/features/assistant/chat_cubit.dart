@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/foundation.dart';
@@ -7,37 +8,12 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:embelia/features/account/auth_service.dart';
 import 'package:embelia/features/assistant/ai_client.dart';
 import 'package:embelia/features/assistant/open_ai.dart';
-import 'package:embelia/features/health/check_ins.dart';
-import 'package:embelia/features/health/health_score.dart';
-import 'package:embelia/features/health/heart_score.dart';
+import 'package:embelia/features/assistant/prompt.dart';
 import 'package:embelia/features/user/user_repository.dart';
 
 export 'package:embelia/features/assistant/ai_client.dart' show ChatMessage;
 
 part 'chat_state.dart';
-
-/// What the AI may see of the user's record. Only what is picked here leaves
-/// the phone.
-Map<String, dynamic> healthForAi(Map<String, dynamic> record) {
-  // Without the check-ins: data from the phone's health app must never reach
-  // the AI.
-  final health = HealthScore.from({...record}..remove(CheckIns.field));
-  return {
-    "age": "${record['Age']} years",
-    "alcoholConsumption": record['Alcohol Consumption'],
-    "avgHoursOfSleep": record['Avg. Hours of Sleep'],
-    "diet": record['Diet'],
-    "gender": record['Gender'],
-    "height": "${record['Height']} cm",
-    "conditionsToldByADoctor": record[HeartScore.conditionsField],
-    "weeklyActivityMinutes": record['Weekly Activity Minutes'],
-    "fruitAndVegPortions": record['Fruit and Vegetables'],
-    "smokingHabits": record['Smoking Habits'],
-    "weight": record['Weight'],
-    if (health != null)
-      "habitScoresOutOf100": {for (final p in health.parts) p.name: p.points},
-  };
-}
 
 class ChatCubit extends Cubit<ChatState> {
   ChatCubit(
@@ -58,25 +34,30 @@ class ChatCubit extends Cubit<ChatState> {
   final UserRepository _users;
   final AuthService _auth;
   final SpeechToText _speechToText;
-  Map<String, dynamic> _health = {};
 
   /// The conversation so far, oldest first.
   final List<ChatMessage> messages = [];
 
-  /// Bumped by [reset] so a reply still in flight can't land in the next
+  /// Bumped by [clearChat] so a reply still in flight can't land in the next
   /// user's conversation.
   int _session = 0;
 
-  /// Forgets the conversation and health data. Call when the user signs out.
-  void reset() {
-    _health = {};
-    clearChat();
-  }
+  /// Longest question that is sent, in characters.
+  static const maxQuestion = 1000;
 
-  /// Starts over. Also used when the user picks another AI company, which must
-  /// not get to see the earlier conversation.
+  /// How many messages the AI gets to see. Long chats are where it is easiest to
+  /// talk it out of its rules, and every message is sent again each time.
+  static const _memory = 20;
+
+  /// Where the part of the conversation starts that the AI gets to see. Moves
+  /// past a refused question, or every later one would be refused with it.
+  int _start = 0;
+
+  /// Starts over. Also used on sign-out, and when the user picks another AI
+  /// company, which must not get to see the earlier conversation.
   void clearChat() {
     _session++;
+    _start = 0;
     messages.clear();
     emit(ChatIdle());
   }
@@ -84,7 +65,8 @@ class ChatCubit extends Cubit<ChatState> {
   /// Sends [text] to the assistant. [spoken] marks a voice question, whose
   /// reply is read aloud.
   Future<void> send(String text, {bool spoken = false}) {
-    messages.add(ChatMessage(text, fromUser: true));
+    messages.add(ChatMessage(String.fromCharCodes(text.runes.take(maxQuestion)),
+        fromUser: true));
     return _reply(spoken);
   }
 
@@ -95,18 +77,15 @@ class ChatCubit extends Cubit<ChatState> {
     final session = _session;
     emit(ChatLoading());
     try {
-      final answer = await _ai.ask(
-        messages,
-        instructions:
-            'You are the health assistant in the Embelia app. Only answer '
-            'questions about physical and mental health or closely related '
-            'topics, and politely decline anything else. Reply in plain text '
-            'without markdown, in a few short sentences. If the user may be in '
-            'danger, tell them to contact local emergency services now. '
-            "The user's health profile, to use when relevant: $_health",
-      );
+      final rules = assistantRules(await _data());
       if (session != _session) return;
-      final reply = answer.replaceAll('**', '').trim();
+      final answer = await _ask(rules);
+      if (session != _session) return;
+      // Emergency help gets through whatever else was asked.
+      final urgent = answer.contains(RegExp(r'\b(112|14416)\b'));
+      final reply = answer.contains(offTopic) && !urgent
+          ? offTopicReply
+          : answer.replaceAll(offTopic, '').replaceAll('**', '').trim();
       if (reply.isEmpty) throw StateError('empty reply');
       messages.add(ChatMessage(reply, fromUser: false));
       emit(ChatReplied(reply, spoken: spoken));
@@ -119,6 +98,32 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
+  Future<String> _ask(String rules) async {
+    final recent = messages.skip(max(_start, messages.length - _memory));
+    try {
+      return await _ai
+          .ask([...recent.skipWhile((m) => !m.fromUser)], instructions: rules);
+    } on AiRefused {
+      _start = messages.length + 1; // After our reply to it.
+      return refusedReply;
+    }
+  }
+
+  /// The user's record and tasks as they are now, for the AI. Read from this
+  /// phone, which has the latest changes even before the server does.
+  Future<String> _data() async {
+    final email = _auth.email;
+    if (email == null) return '{}';
+    try {
+      final record = await _users.cached(email) ?? await _users.load(email);
+      final tasks = await _users.tasks(email).first;
+      return jsonEncode(healthForAi(record ?? {}, tasks, DateTime.now()));
+    } catch (e) {
+      debugPrint('Could not read the health data for the AI: $e');
+      return '{}';
+    }
+  }
+
   /// OpenAI if the user added their own key, otherwise Gemini. A key that
   /// fails never falls back to Gemini: the user chose who sees their health
   /// answers.
@@ -126,34 +131,13 @@ class ChatCubit extends Cubit<ChatState> {
 
   /// Small tasks that fit this person. Empty if the AI couldn't say.
   Future<List<Recommendation>> suggestTasks() async {
+    final session = _session;
     try {
-      final prompt = '''
-You are a warm, encouraging wellness coach. Here is someone's health profile:
-
-$_health
-
-Work out which three habits would help this person most, then turn each into one
-small task they can finish today. Choose tasks that suit their age, sleep,
-activity, diet, habits and any conditions, and that are safe for them.
-
-For each task provide:
-- "taskName": 2 to 6 everyday words, starting with a verb, like a friend's
-  suggestion. One simple action, with a number only if it helps. No medical or
-  technical words. Never mention a condition, diagnosis or drug, because other
-  people may see the screen.
-- "taskLength": how many hours from now they have to do it, as a whole number
-  from 1 to 12. Allow enough time for the task to fit into their day.
-
-Good names: "Skip one cigarette today", "Walk for 10 minutes",
-"Text a friend you miss", "Put your phone away by 10".
-Bad names: "Initiate a smoking cessation protocol", "Practice sleep hygiene".
-Write new ones that fit this person instead of copying the good names.
-
-Return ONLY a raw JSON array of exactly three tasks in this shape, with no
-markdown, code fences, comments or other text:
-[{"taskName": "...", "taskLength": 3}, {"taskName": "...", "taskLength": 8}, {"taskName": "...", "taskLength": 1}]
-''';
-      final answer = await _ai.ask([ChatMessage(prompt, fromUser: true)]);
+      final answer = await _ai.ask(
+          const [ChatMessage('Suggest my three tasks.', fromUser: true)],
+          instructions: taskRules(await _data()));
+      // Someone else may have signed in meanwhile.
+      if (session != _session) return [];
       // Models often wrap the JSON in a ```json ... ``` fence or surrounding
       // prose, so take only the array.
       final start = answer.indexOf('[');
@@ -161,16 +145,16 @@ markdown, code fences, comments or other text:
       if (start == -1 || end < start) return [];
       return [
         for (final item in jsonDecode(answer.substring(start, end + 1)) as List)
-          if (item case {'taskName': final Object name}
-              when '$name'.trim().isNotEmpty)
+          if (item case {'taskName': final String name}
+              when name.trim().isNotEmpty && name.length <= 60)
             (
-              name: '$name',
+              name: name.trim(),
               hours: switch (item['taskLength']) {
-                final num hours => hours.toDouble(),
+                final num hours => hours.clamp(1, 12).toDouble(),
                 _ => 1.0,
               },
             ),
-      ];
+      ].take(3).toList();
     } catch (e) {
       debugPrint('No task suggestions: $e');
       return [];
@@ -215,12 +199,5 @@ markdown, code fences, comments or other text:
 
   void _endListening() {
     if (state is ChatListening) emit(ChatIdle());
-  }
-
-  Future<void> loadHealthProfile() async {
-    final email = _auth.email;
-    if (email == null) return;
-    final record = await _users.load(email);
-    if (record != null) _health = healthForAi(record);
   }
 }

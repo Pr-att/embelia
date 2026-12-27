@@ -86,7 +86,7 @@ Widget home(
         bool failed = false,
         Future<void> Function(String)? onComplete,
         CheckIn? measured,
-        Future<void> Function(CheckIn)? onCheckIn}) =>
+        Future<void> Function(CheckIn, {required CheckIn typed})? onCheckIn}) =>
     HomeView(
         name: 'Alex',
         data: data,
@@ -99,7 +99,7 @@ Widget home(
         onAddTask: () {},
         onProfile: () {},
         onScore: () {},
-        onCheckIn: onCheckIn ?? (_) async {},
+        onCheckIn: onCheckIn ?? (_, {required typed}) async {},
         measured: measured,
         onConnectHealth: measured == null ? () {} : null,
         onSaveStreak: () {},
@@ -320,7 +320,7 @@ void main() {
         home(
             data: _data,
             tasks: _tasks,
-            onCheckIn: (c) async {
+            onCheckIn: (c, {required typed}) async {
               saved.add(c);
               throw 'offline';
             }))));
@@ -337,20 +337,23 @@ void main() {
   testWidgets('with Apple Health a check-in is one tap, or can be corrected',
       (tester) async {
     phone(tester, const Size(390, 844));
-    final saved = <CheckIn>[];
+    final saved = <(CheckIn, CheckIn)>[];
     Future<void> open() => tester.pumpWidget(app(inShell(
         0,
         home(
             data: _data,
             tasks: _tasks,
             measured: _measured,
-            onCheckIn: (c) async => saved.add(c)))));
+            onCheckIn: (c, {required typed}) async => saved.add((c, typed))))));
     await open();
     await settle(tester);
     expect(find.textContaining('7.2 hours of sleep'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Good'));
     await settle(tester);
-    expect(saved.single, (sleep: 7.2, minutes: 34, mood: 4));
+    expect(saved.single, (
+      (sleep: 7.2, minutes: 34, mood: 4),
+      (sleep: null, minutes: null, mood: null)
+    ));
     // The test's data never changes, so the card asks again.
     await tester.tap(find.text('Change'));
     for (final label in ['5', 'None', 'Low']) {
@@ -358,7 +361,10 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, label));
     }
     await settle(tester);
-    expect(saved.last, (sleep: 5.0, minutes: 0, mood: 2));
+    expect(saved.last, (
+      (sleep: 5.0, minutes: 0, mood: 2),
+      (sleep: 5.0, minutes: 0, mood: null)
+    ));
   });
 
   testWidgets('deleting an account needs the password and shows errors',

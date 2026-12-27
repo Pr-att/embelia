@@ -15,7 +15,10 @@ Android from a single codebase.
 - 🔐 **Authentication** — email/password and Google Sign-In via Firebase Auth.
 - ☁️ **Cloud data** — user data stored in Cloud Firestore.
 - 🤖 **AI chatbot** — conversational assistant built on `google_generative_ai`
-  (`gemini-2.5-flash`).
+  (`gemini-3.5-flash-lite`). Short answers built on the user's scores, test results,
+  streak, tasks and check-ins. Refuses anything that isn't about health. The
+  rules are in `lib/features/assistant/prompt.dart`; test them against the real
+  AI with `flutter test test/assistant_live.dart`.
 - 🗣️ **Voice** — speech-to-text input and text-to-speech responses.
 - ❓ **FAQ search** — on-device search over a FAQ knowledge base.
 - 🌼 **Health score** — five everyday habits, scored with the published Life's

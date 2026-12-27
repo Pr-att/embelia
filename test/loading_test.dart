@@ -181,6 +181,18 @@ void main() {
     await cubit.fresh.timeout(const Duration(seconds: 1));
   });
 
+  test('sleep from the phone\'s health app never counts as typed in', () async {
+    users.server.complete(record());
+    await cubit.init();
+    await cubit.saveCheckIn((sleep: 7, minutes: 40, mood: 4),
+        typed: (sleep: 7, minutes: null, mood: null));
+    await cubit
+        .fillCheckIns({daysAgo(1): (sleep: 7.5, minutes: 40, mood: null)});
+    expect(CheckIns.from(cubit.answers).byDay, hasLength(2));
+    expect(CheckIns.typedIn(cubit.answers).byDay,
+        {daysAgo(0): (sleep: 7.0, minutes: null, mood: 4)});
+  });
+
   test('days that were checked in but never counted still count', () async {
     Map<String, dynamic> interrupted(int active, Map<int, int?> moods) => {
           ...record(streak: 10, active: active),

@@ -234,7 +234,6 @@ class _HomeScreenState extends State<HomeScreen> {
 /// but no active tasks. If Gemini fails, the next visit tries again.
 Future<void> _addStarterTasks(UserCubit cubit, ChatCubit chat) async {
   if (!await cubit.needsTasks()) return;
-  await chat.loadHealthProfile();
   for (final task in await chat.suggestTasks()) {
     await cubit.addTask(task.name, task.hours);
   }

@@ -34,7 +34,8 @@ class CheckInCard extends StatefulWidget {
   final CheckIns checkIns;
 
   /// Shows the new check-in at once, and fails if it could not be stored.
-  final Future<void> Function(CheckIn) onSave;
+  /// `typed` is the part that didn't come from the phone's health app.
+  final Future<void> Function(CheckIn, {required CheckIn typed}) onSave;
 
   /// What the phone's health app knows about today, which saves asking.
   final CheckIn? measured;
@@ -76,12 +77,13 @@ class _CheckInCardState extends State<CheckInCard> {
       minutes: _minutes ?? _measured?.minutes,
       mood: mood
     );
+    final typed = (sleep: _sleep, minutes: _minutes, mood: null);
     _pick(() {
       _sleep = _minutes = null;
       _again = _manual = false;
     });
     try {
-      await widget.onSave(done);
+      await widget.onSave(done, typed: typed);
     } catch (_) {
       if (mounted) {
         setState(() => _error = "We couldn't save that. Please try again.");

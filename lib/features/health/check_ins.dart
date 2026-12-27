@@ -39,6 +39,22 @@ class CheckIns {
     });
   }
 
+  /// Only the sleep and activity the user entered by hand, which are stored a
+  /// second time under `typed`. Health app data written over a day, even by an
+  /// older version of the app, then can't pass for them. Check-ins from before
+  /// this don't say, so they are left out.
+  factory CheckIns.typedIn(Map<String, dynamic> answers) {
+    final saved = answers[field];
+    return CheckIns.from({
+      if (saved is Map)
+        field: {
+          for (final MapEntry(:key, :value) in saved.entries)
+            if (value case {'typed': final Map typed})
+              key: {...typed, 'mood': value['mood']}
+        }
+    });
+  }
+
   static num? _number(Object? v) => v is num ? v : null;
 
   static Map<String, num> toMap(CheckIn c) => {
@@ -61,6 +77,20 @@ class CheckIns {
                 case final filled when filled != byDay[day])
               day: filled
       };
+
+  /// The [stored] streak, last active on [active], with the check-ins since. A
+  /// check-in is stored before its streak, so closing the app in between leaves
+  /// days that still have to count. Only the user's own check-ins have a mood.
+  (int, String?) streak(int stored, String? active) {
+    for (final day in byDay.keys.toList()..sort()) {
+      if (byDay[day]!.mood == null || active == null) continue;
+      if (day.compareTo(active) <= 0) continue;
+      stored = ScoreEngine.updateStreak(
+          current: stored, lastActiveDate: active, now: DateTime.parse(day));
+      active = day;
+    }
+    return (stored, active);
+  }
 
   CheckIn? on(DateTime day) => byDay[ScoreEngine.localDateString(day)];
 

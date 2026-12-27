@@ -4,7 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import 'package:embelia/core/bloom.dart';
-import 'package:embelia/core/logger.dart';
+import 'package:embelia/features/health/phone_health.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -26,8 +26,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _tts.setCompletionHandler(() {
       if (mounted) setState(() => _speaking = null);
     });
-    _cubit.loadHealthProfile().catchError(
-        (Object e) => logger.e('Could not load health profile: $e'));
   }
 
   @override
@@ -196,6 +194,12 @@ class _ChatViewState extends State<ChatView> {
                   ),
               ],
             ),
+            const SizedBox(height: 22),
+            Text(
+                'Not a doctor. It sees your answers, test results, tasks, '
+                'streak and the check-ins you enter, but not ${PhoneHealth.label}.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14, color: Bloom.muted)),
           ]),
         ),
       );
@@ -294,11 +298,13 @@ class _ChatViewState extends State<ChatView> {
                   controller: _input,
                   minLines: 1,
                   maxLines: 4,
+                  maxLength: ChatCubit.maxQuestion,
                   textCapitalization: TextCapitalization.sentences,
                   textInputAction: TextInputAction.send,
                   onSubmitted: _send,
                   decoration: const InputDecoration(
-                    hintText: 'Ask anything',
+                    hintText: 'Ask about your health',
+                    counterText: '',
                     filled: false,
                     focusedBorder: InputBorder.none,
                     isDense: true,
