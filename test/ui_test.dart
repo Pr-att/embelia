@@ -7,6 +7,7 @@ import 'package:embelia/screens/faq/faq.dart';
 import 'package:embelia/screens/faq/faq_provider_cubit.dart';
 import 'package:embelia/screens/homeScreen/delete_account_sheet.dart';
 import 'package:embelia/screens/homeScreen/home_view.dart';
+import 'package:embelia/screens/homeScreen/progress_sheet.dart';
 import 'package:embelia/screens/homeScreen/readings_sheet.dart';
 import 'package:embelia/screens/homeScreen/score_sheet.dart';
 import 'package:embelia/screens/homeScreen/settings_sheet.dart';
@@ -29,6 +30,7 @@ import 'package:go_router/go_router.dart';
 import 'check_ins_test.dart' show checkIns;
 import 'health_score_test.dart' show healthy;
 import 'heart_score_test.dart' show person;
+import 'progress_test.dart' show month;
 
 final _now = DateTime.now().millisecondsSinceEpoch;
 const _hour = 3600000;
@@ -118,6 +120,7 @@ Widget home(
         measured: measured,
         onConnectHealth: measured == null ? () {} : null,
         onSaveStreak: () {},
+        onProgress: () {},
         onRemind: () {});
 
 Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
@@ -239,6 +242,9 @@ final screens = <String, Widget Function()>{
       appleHealth: true,
       onAppleHealth: (on) async => on,
       onDelete: () {})),
+  'progress': () => sheet(ProgressView(answers: month())),
+  'progress_first_day': () => sheet(ProgressView(answers: month(1))),
+  'progress_empty': () => sheet(const ProgressView(answers: {})),
   'delete_account': () => deleteForm(true),
   'delete_google_account': () => deleteForm(false),
 };
@@ -387,6 +393,21 @@ void main() {
     await settle(tester);
     expect(tried, ['secret12']);
     expect(find.text("That password isn't right."), findsOneWidget);
+  });
+
+  testWidgets('progress shows the touched day', (tester) async {
+    phone(tester, const Size(390, 844));
+    await tester.pumpWidget(app(sheet(ProgressView(answers: month()))));
+    await settle(tester);
+    expect(find.text('Today'), findsNWidgets(2)); // The day and the axis.
+    final chart = tester.getRect(find
+        .byWidgetPredicate((w) => w is CustomPaint && w.size.height == 170));
+    await tester.tapAt(chart.centerLeft + const Offset(8, 0));
+    await settle(tester);
+    expect(find.text('Today'), findsOneWidget);
+    await tester.tap(find.text('Mood'));
+    await settle(tester);
+    expect(find.textContaining('Mostly'), findsOneWidget);
   });
 
   testWidgets('rows keep their state when a task above them goes away', (

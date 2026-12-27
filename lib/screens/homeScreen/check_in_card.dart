@@ -25,6 +25,7 @@ class CheckInCard extends StatefulWidget {
       required this.onSave,
       this.measured,
       this.onConnect,
+      required this.onProgress,
       this.onRemind});
   final CheckIns checkIns;
 
@@ -36,6 +37,8 @@ class CheckInCard extends StatefulWidget {
 
   /// Connects Apple Health. Null when it is on already, or not on this phone.
   final VoidCallback? onConnect;
+
+  final VoidCallback onProgress;
 
   /// Turns on the morning reminder. Null when it is on already.
   final VoidCallback? onRemind;
@@ -250,7 +253,11 @@ class _CheckInCardState extends State<CheckInCard> {
         style: const TextStyle(fontSize: 15, height: 1.4),
       ),
       _links([
-        if (widget.onRemind != null) _link('Remind me daily', widget.onRemind!),
+        // One row holds two links, and there is little to see in the first days.
+        if (widget.onRemind != null && facts.isEmpty)
+          _link('Remind me daily', widget.onRemind!)
+        else
+          _link('See progress', widget.onProgress),
         _link('Redo today', () => _pick(() => _again = true)),
       ]),
     ];
