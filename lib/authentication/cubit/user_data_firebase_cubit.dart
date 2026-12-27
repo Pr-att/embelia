@@ -8,6 +8,7 @@ import '../../utils/check_ins.dart';
 import '../../utils/constants.dart';
 import '../../utils/health_score.dart';
 import '../../utils/heart_score.dart';
+import '../../utils/progress.dart';
 import '../../utils/score_engine.dart';
 import '../user_auth.dart';
 import '../user_data_schema.dart';
@@ -118,6 +119,27 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
       await createUserData();
     }
     emit(_loadedState());
+    _recordScore();
+  }
+
+  /// Keeps today's score for the progress chart, if it is new. Nothing waits
+  /// for it: a missed day is only a gap in the chart.
+  Future<void> _recordScore() async {
+    final total = health?.total;
+    final day = ScoreEngine.localDateString(DateTime.now());
+    final scores = answers[Track.scoresField] as Map? ?? {};
+    if (total == null || scores[day] == total) return;
+    answers = {
+      ...answers,
+      Track.scoresField: {...scores, day: total},
+    };
+    try {
+      await data.doc(UserAuth().userEmail).update({
+        FieldPath([Track.scoresField, day]): total,
+      });
+    } catch (e) {
+      logger.e('Recording the score failed: $e');
+    }
   }
 
   Future createUserData() async {
@@ -235,6 +257,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
       CheckIns.field: {...?answers[CheckIns.field] as Map?, ...saved},
     };
     emit(_loadedState());
+    _recordScore();
   }
 
   /// Stores today's check-in, replacing an earlier one from today. It counts
@@ -272,6 +295,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
       emit(_loadedState());
       rethrow;
     }
+    _recordScore();
   }
 
   Future addUserTaskData(Map<String, dynamic> taskData, {int? dueAt}) async {

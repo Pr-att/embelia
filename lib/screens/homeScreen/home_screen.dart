@@ -17,6 +17,7 @@ import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import '../../utils/score_engine.dart';
 import 'home_view.dart';
+import 'progress_sheet.dart';
 import 'score_sheet.dart';
 import 'settings_sheet.dart';
 
@@ -205,6 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     await _readHealth();
                 },
           onSaveStreak: _cubit.saveStreak,
+          onProgress: () => showProgressSheet(context, _cubit.answers),
           onRemind: Reminder.checkIn.isOn
               ? null
               : () async {

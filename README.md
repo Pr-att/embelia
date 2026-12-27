@@ -26,6 +26,8 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
   and the health score uses your real days instead of a one-time guess.
 - ⌚ **Apple Health** — optional on iPhone. Fills in sleep and activity, so the
   check-in is one tap. This data is never sent to Gemini.
+- 📈 **Progress** — the last 30 days of your score, sleep, activity and mood.
+  Days without data stay a gap.
 - 🗑️ **Account deletion** — from settings, with everything stored for you.
 - 🎨 **Bloom design** — one font family, colour blocks and a daisy that opens as
   your health score rises. Shared pieces live in `lib/ui/bloom.dart`.

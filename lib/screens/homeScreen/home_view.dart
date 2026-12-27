@@ -28,6 +28,7 @@ class HomeView extends StatefulWidget {
       this.measured,
       this.onConnectHealth,
       required this.onSaveStreak,
+      required this.onProgress,
       this.onRemind});
 
   final String name;
@@ -53,6 +54,7 @@ class HomeView extends StatefulWidget {
 
   /// Spends coins on the streak that just ended.
   final VoidCallback onSaveStreak;
+  final VoidCallback onProgress;
 
   /// Turns on the morning reminder. Null when it is on already.
   final VoidCallback? onRemind;
@@ -96,6 +98,7 @@ class _HomeViewState extends State<HomeView> {
                   onSave: widget.onCheckIn,
                   measured: widget.measured,
                   onConnect: widget.onConnectHealth,
+                  onProgress: widget.onProgress,
                   onRemind: widget.onRemind),
             ]),
           ),
