@@ -16,7 +16,7 @@ Android from a single codebase.
 - ☁️ **Cloud data** — user data stored in Cloud Firestore.
 - 🤖 **AI chatbot** — conversational assistant built on `google_generative_ai`
   (`gemini-3.5-flash-lite`). Short answers built on the user's scores, test results,
-  streak, tasks and check-ins. Refuses anything that isn't about health. The
+  streak and check-ins. Refuses anything that isn't about health. The
   rules are in `lib/features/assistant/prompt.dart`; test them against the real
   AI with `flutter test test/assistant_live.dart`.
 - 🗣️ **Voice** — speech-to-text input and text-to-speech responses.
@@ -30,6 +30,13 @@ Android from a single codebase.
 - ⌚ **Apple Health / Health Connect** — optional. Fills in sleep and activity
   from Apple Health on iPhone or Health Connect on Android, so the check-in is
   one tap. This data is never sent to Gemini or OpenAI.
+- 🌷 **Garden** — every check-in grows a flower, and a guest visits it: twenty
+  bees, birds and others found in India, some only in their season. A bad day
+  grows as good a flower as a great one, and nothing ever wilts.
+- 💐 **Flower Post** — send a flower and a short note to family or a friend.
+  They see your name, the flower and the note, never your health data.
+- 🔎 **Cases** — "Does late coffee cost me sleep?" One yes or no a day, and after
+  21 days your own check-ins give a hint, or say that they can't tell.
 - 📈 **Progress** — the last 30 days of your score, sleep, activity and mood.
   Days without data stay a gap.
 - 🗑️ **Account deletion** — from settings, with everything stored for you.
@@ -145,20 +152,23 @@ lib/
 ├── features/
 │   ├── account/      # Sign-in, settings, account deletion
 │   ├── assistant/    # Chat, Gemini and OpenAI (secrets.dart lives here, ignored)
-│   ├── health/       # Scores, check-ins, progress, phone health data
+│   ├── cases/        # Questions about yourself, and their verdicts
+│   ├── garden/       # Flowers, guests and the garden tab
+│   ├── health/       # Scores, check-ins, streak, progress, phone health data
 │   ├── help/         # FAQ search
 │   ├── home/         # Home tab
+│   ├── post/         # Flowers between two people
 │   ├── reminders/    # Daily notifications
-│   ├── tasks/        # Tasks, XP, coins and streaks
 │   └── user/         # User record, questionnaire, all Firestore access
 └── main.dart         # Creates the services once and provides them
+art/                  # Drawings of the guests, and the script that exports them
 ml/
 └── train.py          # Trains the heart model
 ```
 
 Classes get what they need through their constructors, so tests can pass fakes
-(by `implements`) without Firebase. All Firestore access is in
-`features/user/user_repository.dart`, and `FirebaseAuth` is used through
+(by `implements`) without Firebase. Firestore is used only in
+`features/user/user_repository.dart` and `features/post/flower_post.dart`, and `FirebaseAuth` is used through
 `features/account/auth_service.dart`.
 
 The phone's health data comes over the `embelia/health` channel, implemented in

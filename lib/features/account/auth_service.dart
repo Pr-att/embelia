@@ -32,6 +32,9 @@ class AuthService {
       _googleUser?.email ??
       _storage.getString('email');
 
+  /// Only while there is a session.
+  String get uid => _auth.currentUser!.uid;
+
   /// The user's full name, or their email when no name is known.
   String get name => [
         // Android gives an empty name, not null, to email accounts.

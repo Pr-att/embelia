@@ -1,15 +1,53 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // A user's record and everything under it (their tasks) is theirs alone.
+    // A user's record and everything under it is theirs alone.
     // Records are keyed by the email address on the account.
     match /users/{email}/{document=**} {
       allow read, write: if request.auth.token.email == email;
     }
 
-    // Shared list, edited only from the Firebase console.
-    match /recommendedTasks/{task} {
-      allow read: if request.auth != null;
+    // Two people who send each other flowers. The document's id is the code one
+    // of them got and passed on. Codes can't be listed, only tried.
+    match /pairs/{code} {
+      function me() { return request.auth.uid; }
+      function before() { return resource.data; }
+      function after() { return request.resource.data; }
+      function onlyChanges(fields) {
+        return after().diff(before()).affectedKeys().hasOnly(fields);
+      }
+      function signsMyName() {
+        return after().names[me()] is string
+          && after().names[me()].size() > 0 && after().names[me()].size() <= 40;
+      }
+      function joins() {
+        return before().members.size() == 1 && !(me() in before().members)
+          && onlyChanges(['members', 'names'])
+          && after().members == before().members.concat([me()])
+          && after().names.diff(before().names).affectedKeys().hasOnly([me()])
+          && signsMyName();
+      }
+      function sends() {
+        let flower = after().flowers[me()];
+        return me() in before().members && before().members.size() == 2
+          && onlyChanges(['flowers'])
+          && after().flowers.diff(before().flowers).affectedKeys().hasOnly([me()])
+          && flower.keys().hasOnly(['kind', 'note', 'day'])
+          && flower.kind is int && flower.kind >= 0 && flower.kind <= 4
+          && flower.note is int && flower.note >= 0 && flower.note < 100
+          && flower.day is string && flower.day.size() == 10;
+      }
+
+      allow get: if request.auth != null
+        && (me() in before().members || before().members.size() == 1);
+      allow list: if request.auth != null && me() in before().members;
+      allow create: if request.auth != null && code.size() == 12
+        && after().keys().hasOnly(['members', 'names', 'flowers'])
+        && after().members == [me()]
+        && after().names.keys().hasOnly([me()]) && signsMyName()
+        && after().flowers == {};
+      allow update: if request.auth != null && (joins() || sends());
+      allow delete: if request.auth != null && me() in before().members;
     }
 
     // Anything not listed above is denied.

@@ -4,12 +4,16 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:embelia/core/local_storage.dart';
 import 'package:embelia/core/logger.dart';
 
-/// The reminders someone can turn on. Each fires daily at its [hours].
+/// The reminders someone can turn on. Each fires daily at its [hours], except
+/// [guest], which [ReminderService.guestAt] sets once per check-in. Someone who
+/// stops checking in then stops hearing about guests.
 enum Reminder {
   checkIn('checkInReminder', 100, [9], 'Good morning',
-      'How did you sleep? Your check-in takes three taps.'),
+      'A bud is waiting. Your check-in opens it in three taps.'),
   water('waterReminder', 200, [9, 11, 13, 15, 17, 19, 21], 'Water break',
-      'Time for a glass of water');
+      'Time for a glass of water'),
+  guest('guestReminder', 300, [], 'Your garden',
+      'Someone landed on your flower.');
 
   const Reminder(this.key, this._firstId, this.hours, this._title, this._body);
 
@@ -48,7 +52,7 @@ class ReminderService {
       ),
     );
     for (final r in Reminder.values) {
-      if (isOn(r)) await _schedule(r);
+      if (r != Reminder.guest && isOn(r)) await _schedule(r);
     }
   }
 
@@ -87,6 +91,7 @@ class ReminderService {
   Future<void> _cancel(Reminder r) async {
     // The old hourly water reminder used id 0.
     if (r == Reminder.water) await _plugin.cancel(id: 0);
+    if (r == Reminder.guest) await _plugin.cancel(id: r._firstId);
     for (var i = 0; i < r.hours.length; i++) {
       await _plugin.cancel(id: r._firstId + i);
     }
@@ -96,14 +101,31 @@ class ReminderService {
     await _cancel(r);
     final now = DateTime.now();
     for (final (i, hour) in r.hours.indexed) {
-      await _plugin.zonedSchedule(
-        id: r._firstId + i,
+      await _show(r, r._firstId + i, next(hour, now),
+          repeat: DateTimeComponents.time);
+    }
+  }
+
+  /// Tells of today's guest when it lands [at], if that is wanted and still to
+  /// come.
+  Future<void> guestAt(DateTime at) async {
+    if (!isOn(Reminder.guest)) return;
+    await _cancel(Reminder.guest);
+    if (at.isAfter(DateTime.now())) {
+      await _show(Reminder.guest, Reminder.guest._firstId, at);
+    }
+  }
+
+  Future<void> _show(Reminder r, int id, DateTime at,
+          {DateTimeComponents? repeat}) =>
+      _plugin.zonedSchedule(
+        id: id,
         title: r._title,
         body: r._body,
         // ponytail: fixed in UTC, so a clock change shifts it by an hour until
         // the app is next opened. Look up the phone's time zone if that matters.
-        scheduledDate: tz.TZDateTime.from(next(hour, now), tz.UTC),
-        matchDateTimeComponents: DateTimeComponents.time,
+        scheduledDate: tz.TZDateTime.from(at, tz.UTC),
+        matchDateTimeComponents: repeat,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         notificationDetails: const NotificationDetails(
           android:
@@ -111,8 +133,6 @@ class ReminderService {
           iOS: DarwinNotificationDetails(),
         ),
       );
-    }
-  }
 
   /// The next time the clock shows [hour].
   static DateTime next(int hour, DateTime now) {

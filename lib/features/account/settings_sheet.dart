@@ -156,6 +156,11 @@ class _SettingsViewState extends State<SettingsView> {
                   for (final (r, title, detail) in const [
                     (Reminder.checkIn, 'Morning check-in', 'Daily at 9 am'),
                     (
+                      Reminder.guest,
+                      'Garden guests',
+                      'When someone lands on your flower'
+                    ),
+                    (
                       Reminder.water,
                       'Water reminder',
                       'Every 2 hours, 9 am to 9 pm'

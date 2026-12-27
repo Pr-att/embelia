@@ -16,9 +16,6 @@ abstract final class Bloom {
   static const mist = Color(0xFFEEF3FC);
   static const error = Color(0xFFB3261E);
 
-  /// Backgrounds that rotate through task rows.
-  static const blocks = [butter, sky, mint];
-
   static const font = 'Plus Jakarta Sans';
 
   static const title = TextStyle(

@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:embelia/core/local_storage.dart';
 import 'package:embelia/features/account/auth_service.dart';
 import 'package:embelia/features/assistant/open_ai.dart';
+import 'package:embelia/features/cases/cases.dart';
 import 'package:embelia/features/health/check_ins.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:embelia/features/user/user_cubit.dart';
 import 'package:embelia/features/user/user_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,18 +33,10 @@ class FakeUsers implements UserRepository {
   final writes = <Map<String, dynamic>>[];
   Future<void> Function() acknowledged = () async {};
 
-  final taskDocs = <String, TaskRecord>{};
-
   Future<void> _write(Map<String, dynamic> fields) {
     writes.add(fields);
     return acknowledged();
   }
-
-  Map<String, dynamic> _streak(Streak s) => {
-        'currentStreak': s.current,
-        'longestStreak': s.longest,
-        'lastActiveDate': s.lastActive,
-      };
 
   @override
   Future<Map<String, dynamic>?> cached(String email) async => saved[email];
@@ -59,34 +52,13 @@ class FakeUsers implements UserRepository {
   Future<void> update(String email, Map<String, dynamic> fields) =>
       _write(fields);
   @override
-  Future<void> updateEntry(
-          String email, String field, String key, Object? value) =>
-      _write({'$field.$key': value});
+  Future<void> updateEntry(String email, List<String> path, Object? value) =>
+      _write({path.join('.'): value});
   @override
-  Future<void> saveStreak(String email, Streak streak, {int? cost}) =>
-      _write({if (cost != null) 'cost': cost, ..._streak(streak)});
-  @override
-  Future<TaskRecord?> task(String email, String id) async => taskDocs[id];
-  @override
-  Future<void> completeTask(String email, String id,
-          {required int completedAt,
-          required bool onTime,
-          required int dueAt,
-          required int xpAward,
-          required int coinsAward,
-          required Streak streak}) =>
-      _write(
-          {'done': id, 'xp': xpAward, 'coins': coinsAward, ..._streak(streak)});
-  @override
-  Future<void> undoCompletion(String email, String id,
-          {required int xpAward,
-          required int coinsAward,
-          required Streak streak}) =>
-      _write({
-        'undone': id,
-        'xp': -xpAward,
-        'coins': -coinsAward,
-        ..._streak(streak)
+  Future<void> saveStreak(String email, Streak streak) => _write({
+        'currentStreak': streak.current,
+        'longestStreak': streak.longest,
+        'lastActiveDate': streak.lastActive,
       });
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -94,18 +66,14 @@ class FakeUsers implements UserRepository {
 
 String daysAgo(int days) {
   final now = DateTime.now();
-  return ScoreEngine.localDateString(
-      DateTime(now.year, now.month, now.day - days));
+  return dayKey(DateTime(now.year, now.month, now.day - days));
 }
 
-Map<String, dynamic> record({int streak = 0, int active = 1, int coins = 0}) =>
-    {
-      'assessmentScore': 0,
+Map<String, dynamic> record({int streak = 0, int active = 1}) => {
       'healthProfileCreated': true,
       'currentStreak': streak,
       'longestStreak': streak,
       'lastActiveDate': daysAgo(active),
-      'prizeMoney': coins,
     };
 
 Future<void> tick() => Future<void>.delayed(Duration.zero);
@@ -163,24 +131,6 @@ void main() {
     expect(state.streak, 3);
   });
 
-  test('offline, a check-in builds on the streak just paid for', () async {
-    users.server.complete(record(streak: 10, active: 2, coins: 60));
-    await cubit.init();
-    users.acknowledged = () => Completer<void>().future;
-    unawaited(cubit.saveStreak());
-    unawaited(cubit.saveCheckIn(checkIn));
-    await tick();
-    expect(users.writes.last['currentStreak'], 11);
-    expect(cubit.prizeMoney, 60 - ScoreEngine.streakCost);
-  });
-
-  test('an old record being upgraded offline does not block saving', () async {
-    users.server.complete({'healthProfileCreated': true});
-    users.acknowledged = () => Completer<void>().future;
-    await cubit.init().timeout(const Duration(seconds: 1));
-    await cubit.fresh.timeout(const Duration(seconds: 1));
-  });
-
   test('sleep from the phone\'s health app never counts as typed in', () async {
     users.server.complete(record());
     await cubit.init();
@@ -203,8 +153,7 @@ void main() {
         };
     users.server.complete(interrupted(2, {1: 3, 0: 4}));
     await cubit.init();
-    expect((cubit.currentStreak, cubit.longestStreak, cubit.lostStreak),
-        (12, 12, 0));
+    expect((cubit.currentStreak, cubit.longestStreak), (12, 12));
 
     // Apple Health alone is not a check-in.
     users.server = Completer()..complete(interrupted(1, {0: null}));
@@ -231,67 +180,57 @@ void main() {
   });
 
   test('the next user never sees the previous one\'s data', () async {
-    users.server.complete(record(streak: 9, coins: 200));
+    users.server.complete(record(streak: 9));
     await cubit.init();
     auth.email = 'b@example.com';
     users.server = Completer()..future.ignore();
     users.server.completeError(StateError('unavailable'));
     await expectLater(cubit.init(), throwsStateError);
+    expect(cubit.state, isA<UserFailed>());
     expect(cubit.answers, isEmpty);
-    expect((cubit.currentStreak, cubit.prizeMoney), (0, 0));
+    expect(cubit.currentStreak, 0);
   });
 
-  group('completing a task', () {
-    setUp(() async {
-      users.taskDocs['walk'] = TaskRecord.create(
-          taskName: 'Walk',
-          taskTotalTime: 1,
-          now: DateTime.now().millisecondsSinceEpoch);
-      users.server.complete(record(streak: 3, coins: 5));
-      await cubit.init();
+  test('a case keeps its clues until it is started over', () async {
+    users.server.complete({
+      ...record(),
+      'checkIns': {
+        for (var i = 1; i <= 21; i++) daysAgo(i): {'sleep': 7, 'mood': 3},
+      },
+      'cases': {
+        'coffee': {for (var i = 1; i <= 20; i++) daysAgo(i): i.isEven},
+      },
     });
+    await cubit.init();
+    users.writes.clear();
+    Cases cases() => (cubit.state as UserLoaded).cases;
+    expect(cases().open, isNull);
+    await cubit.addClue(true); // No case is open.
+    expect(users.writes, isEmpty);
 
-    (int, int, int, String?) totals() =>
-        (cubit.xp, cubit.prizeMoney, cubit.currentStreak, cubit.lastActiveDate);
+    await cubit.openCase(Mystery.coffee);
+    expect(cases().open!.clues, hasLength(20));
+    await cubit.saveCheckIn(checkIn);
+    await cubit.addClue(true);
+    expect(users.writes.last, {'cases.coffee.${daysAgo(0)}': true});
+    expect(cases().open!.verdict(CheckIns.from(cubit.answers)), isNotNull);
 
-    test('awards xp, coins and a streak day', () async {
-      await cubit.completeTask('walk');
-      expect(totals(), (20, 15, 4, daysAgo(0)));
-      expect(users.writes.single['done'], 'walk');
-      expect((cubit.state as UserLoaded).justCompleted, true);
-    });
+    // Putting it away and looking at it again loses nothing.
+    await cubit.openCase(null);
+    await cubit.openCase(Mystery.coffee);
+    expect(cases().open!.clues, hasLength(21));
+    await cubit.restartCase();
+    expect(users.writes.last, {'cases.coffee': {}});
+    expect(cases().open!.clues, isEmpty);
+    await cubit.openCase(null);
+    expect(cases().open, isNull);
+  });
 
-    test('undo restores the totals, once', () async {
-      await cubit.completeTask('walk');
-      await cubit.undoCompleteTask();
-      await cubit.undoCompleteTask();
-      expect(totals(), (0, 5, 3, daysAgo(1)));
-      expect(users.writes, hasLength(2));
-      expect(users.writes.last, containsPair('lastActiveDate', daysAgo(1)));
-      expect(users.writes.last, containsPair('coins', -10));
-    });
-
-    test('signing out while it waits awards nothing', () async {
-      final auth = FakeAuth();
-      final users = FakeUsers();
-      users.taskDocs['t'] = TaskRecord.create(
-          taskName: 'Walk',
-          taskTotalTime: 1,
-          now: DateTime.now().millisecondsSinceEpoch);
-      final cubit = UserCubit(users, auth);
-      unawaited(cubit.init());
-      final done = cubit.completeTask('t');
-      auth.email = null;
-      users.server.complete({});
-      await done;
-      expect(users.writes.where((w) => w.containsKey('done')), isEmpty);
-    });
-
-    test('a double tap awards once', () async {
-      await Future.wait(
-          [cubit.completeTask('walk'), cubit.completeTask('walk')]);
-      expect(users.writes, hasLength(1));
-      expect(totals(), (20, 15, 4, daysAgo(0)));
-    });
+  test('a refused clue is taken back', () async {
+    users.server.complete({...record(), 'openCase': 'talk'});
+    await cubit.init();
+    users.acknowledged = () async => throw StateError('refused');
+    await cubit.addClue(true);
+    expect((cubit.state as UserLoaded).cases.open!.clues, isEmpty);
   });
 }

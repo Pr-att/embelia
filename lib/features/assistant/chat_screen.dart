@@ -233,8 +233,8 @@ class _ChatViewState extends State<ChatView> {
             ),
             const SizedBox(height: 22),
             Text(
-                'Not a doctor. It sees your answers, test results, tasks, '
-                'streak and the check-ins you enter, but not ${PhoneHealth.label}.',
+                'Not a doctor. It sees your answers, test results, streak and '
+                'the check-ins you enter, but not ${PhoneHealth.label}.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 14, color: Bloom.muted)),
           ]),

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<!-- The garden's guests, 100 by 100 each, in the order of `Guest` in
+     lib/features/garden/garden.dart. The app uses pictures of them: after a
+     change here, run art/render.sh. -->
+<meta charset="utf-8">
+<style>body{margin:0;width:1280px;display:flex;flex-wrap:wrap}svg{width:256px;height:256px}</style>
+<body></body>
+<script>
+const ink = '#16203B', blue = '#2F4DE0', white = '#fff';
+const oval = (x, y, rx, ry, fill, turn = 0) =>
+  `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" transform="rotate(${turn} ${x} ${y})"/>`;
+const shape = (d, fill) => `<path d="${d}" fill="${fill}"/>`;
+const line = (d, color, width = 4) =>
+  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const eye = (x, y, r = 3.4) => oval(x, y, r, r, ink) + oval(x + r * .35, y - r * .35, r * .35, r * .35, white);
+const twice = (f) => f(1) + f(-1); // Left and right.
+const wings = (dx, y, rx, ry, turn, fill) => twice((s) => oval(50 + s * dx, y, rx, ry, fill, s * turn));
+
+const guests = {
+  bee: oval(42, 32, 11, 20, '#CFE2FF', -25) + oval(60, 32, 11, 20, '#CFE2FF', 25)
+    + oval(50, 58, 30, 21, '#FFC94D') + line('M41 41v34M55 40v36', ink, 7) + eye(72, 54),
+  ladybird: oval(50, 28, 15, 15, ink) + oval(50, 56, 31, 31, '#F2644B') + line('M50 27v58', ink)
+    + twice((s) => oval(50 + s * 15, 46, 6, 6, ink) + oval(50 + s * 14, 67, 6, 6, ink) + oval(50 + s * 6, 24, 2.6, 2.6, white)),
+  mormon: wings(22, 38, 22, 27, 35, ink) + wings(18, 69, 17, 21, -25, '#6C86F5') + wings(24, 40, 8, 13, 35, '#6C86F5')
+    + oval(50, 54, 5, 25, '#515B75') + line('M48 32Q44 18 36 16M52 32Q56 18 64 16', '#515B75', 3),
+  jezebel: wings(22, 38, 21, 26, 35, ink) + wings(23, 38, 14, 20, 35, white) + wings(18, 69, 18, 20, -25, '#FFC94D')
+    + twice((s) => oval(50 + s * 26, 76, 5, 4, '#F2644B') + oval(50 + s * 17, 82, 5, 4, '#F2644B') + oval(50 + s * 31, 68, 4, 4, '#F2644B'))
+    + oval(50, 54, 5, 24, ink) + line('M48 32Q44 18 36 16M52 32Q56 18 64 16', ink, 3),
+  dragonfly: wings(20, 34, 25, 8, -14, '#BFD6FF') + wings(19, 51, 23, 7, 12, '#CFE2FF')
+    + `<rect x="46" y="28" width="8" height="62" rx="4" fill="${blue}"/>` + oval(50, 24, 10, 10, blue)
+    + oval(45, 21, 3.4, 3.4, white) + oval(55, 21, 3.4, 3.4, white),
+  moth: wings(20, 46, 23, 19, -24, '#F3D9A4') + wings(14, 66, 14, 15, 0, '#E8B98B') + wings(22, 46, 6, 6, 0, ink)
+    + oval(50, 54, 6, 22, '#8A6A4B') + line('M47 33Q42 20 34 19M53 33Q58 20 66 19', '#8A6A4B', 3),
+  snail: shape('M12 80Q14 66 34 68L74 70Q76 48 84 44Q93 44 91 58Q90 80 74 82H16Z', '#E8B98B')
+    + line('M84 47l-3-14M89 48l5-12', '#E8B98B') + oval(45, 52, 27, 27, '#A98BEB')
+    + line('M45 52a8 8 0 1 1 8 8a17 17 0 1 1 9-24', white, 5) + eye(85, 53, 2.6),
+  caterpillar: [18, 32, 46, 60].map((x, i) => line(`M${x} 74v9`, '#3F7F5B') + oval(x, 62 - (i % 2) * 7, 12, 13, i % 2 ? '#8FD3A8' : '#5FA87C')).join('')
+    + oval(76, 50, 17, 17, '#FFC94D') + line('M70 35l-5-11M81 34l5-11', '#3F7F5B') + eye(71, 48) + eye(83, 48) + line('M72 57q5 4 10 0', ink, 2.6),
+  grasshopper: line('M44 62L28 34L14 80', '#3F7F5B', 6) + line('M60 66l6 16M70 64l10 16', '#3F7F5B')
+    + oval(48, 60, 34, 11, '#8FD3A8', -8) + oval(40, 54, 26, 7, '#5FA87C', -8) + oval(79, 50, 12, 13, '#5FA87C')
+    + line('M82 39Q84 24 95 20M76 38Q72 24 80 15', '#3F7F5B', 3) + eye(83, 48),
+  sunbird: shape('M28 60L6 84L24 82L38 70Z', ink) + shape('M24 62Q28 34 54 32Q76 32 74 50Q70 76 42 76Q28 74 24 62Z', '#5B3FA8')
+    + oval(66, 34, 15, 15, '#7A55D0') + shape('M78 30Q92 32 96 46Q88 38 78 38Z', ink) + oval(44, 56, 20, 10, blue, 28) + oval(70, 31, 3.4, 3.4, white) + oval(71, 31, 1.7, 1.7, ink),
+  sparrow: line('M46 76v12M56 76v12', '#8A6A4B', 3) + shape('M28 58L6 66L10 74L36 72Z', '#8A6A4B') + oval(50, 56, 27, 22, '#EBDCC8')
+    + oval(42, 54, 21, 13, '#A8754A', 14) + line('M32 52l16 6M36 60l14 4', '#6E4A2C', 3) + oval(68, 36, 17, 16, '#A8754A')
+    + oval(70, 42, 12, 9, '#F7EFE4') + oval(68, 27, 12, 7, '#8E8E98') + shape('M83 34L95 39L83 43Z', '#515B75') + oval(77, 47, 5, 5, ink) + eye(74, 34),
+  parakeet: shape('M36 60L14 96L26 94L48 72Z', '#3E9B62') + line('M50 80v9M58 79v9', '#8A6A4B', 3) + oval(50, 56, 20, 27, '#6CCB87', 24)
+    + oval(43, 60, 11, 22, '#3E9B62', 24) + oval(62, 30, 18, 17, '#6CCB87') + line('M47 41Q60 53 76 40', ink, 4) + line('M48 45Q61 57 76 44', '#F58FB4', 3.4)
+    + shape('M76 22Q92 24 86 42Q80 40 76 36Z', '#F2644B') + eye(67, 27),
+  kingfisher: shape('M30 62L12 78L30 78L42 72Z', '#1E7FB8') + line('M48 80v9M56 80v9', '#F2644B', 3) + oval(50, 58, 22, 24, '#F39B4A', 18)
+    + oval(42, 58, 15, 24, '#2F9BD8', 24) + oval(58, 32, 19, 17, '#2F9BD8') + oval(56, 43, 11, 6, white) + shape('M72 28L99 34L72 41Z', '#F2644B') + eye(66, 30),
+  squirrel: shape('M34 84Q2 80 8 46Q12 18 34 16Q50 18 42 32Q30 34 34 52Q38 64 46 72Z', '#B99A7B') + line('M20 62Q14 40 30 26', '#EBDCC8', 5)
+    + oval(56, 66, 21, 20, '#8A6A4B') + line('M42 58Q52 48 62 50M40 66Q50 56 64 58', '#F3E6D2', 4) + oval(70, 44, 17, 15, '#8A6A4B')
+    + oval(62, 30, 5, 7, '#8A6A4B') + oval(76, 30, 5, 7, '#8A6A4B') + oval(76, 49, 9, 7, '#EBDCC8') + eye(73, 42) + oval(85, 46, 2.6, 2.2, ink)
+    + oval(66, 85, 13, 5, '#B99A7B') + oval(74, 66, 5, 8, '#8A6A4B', -30),
+  tortoise: oval(24, 78, 9, 8, '#C9A56A') + oval(64, 78, 9, 8, '#C9A56A') + oval(86, 58, 11, 10, '#C9A56A') + shape('M8 72Q10 30 46 30Q80 30 82 72Z', '#4A3B2A')
+    + [[28, 56], [46, 46], [64, 56], [46, 66]].map(([x, y]) => [0, 60, 120].map((a) => {
+      const [c, s] = [Math.cos(a * Math.PI / 180) * 8, Math.sin(a * Math.PI / 180) * 8];
+      return line(`M${x - c} ${y - s}L${x + c} ${y + s}`, '#FFDF80', 2.6);
+    }).join('')).join('') + line('M8 72H82', '#C9A56A', 6) + eye(89, 56),
+  firefly: oval(50, 76, 29, 22, '#FFF3C4') + oval(50, 70, 15, 19, '#FFC94D') + wings(12, 47, 10, 25, -18, '#515B75') + oval(50, 23, 12, 11, '#F2644B')
+    + line('M45 14Q42 6 36 5M55 14Q58 6 64 5', ink, 3) + oval(45, 23, 2.6, 2.6, ink) + oval(55, 23, 2.6, 2.6, ink),
+  frog: oval(20, 74, 14, 12, '#D9A92B') + oval(80, 74, 14, 12, '#D9A92B') + oval(50, 62, 34, 25, '#FFD34F') + oval(32, 34, 12, 12, '#FFD34F') + oval(68, 34, 12, 12, '#FFD34F')
+    + oval(32, 33, 7, 7, white) + oval(68, 33, 7, 7, white) + oval(32, 34, 4, 4, ink) + oval(68, 34, 4, 4, ink) + line('M32 60Q50 72 68 60', ink, 3.4)
+    + oval(24, 66, 7, 8, '#6C86F5') + oval(76, 66, 7, 8, '#6C86F5') + oval(34, 86, 12, 5, '#D9A92B') + oval(66, 86, 12, 5, '#D9A92B'),
+  mite: twice((s) => line(`M${50 + s * 22} 46L${50 + s * 40} 34M${50 + s * 25} 56L${50 + s * 45} 54M${50 + s * 24} 66L${50 + s * 42} 74M${50 + s * 14} 32L${50 + s * 24} 16`, '#B3261E', 5))
+    + shape('M50 26Q82 26 78 58Q74 88 50 88Q26 88 22 58Q18 26 50 26Z', '#E0392F') + oval(40, 50, 7, 11, '#F2644B', 20) + oval(60, 68, 6, 9, '#F2644B', 20)
+    + oval(43, 34, 3, 3, ink) + oval(57, 34, 3, 3, ink),
+  flamingo: line('M46 66V94M56 66V80L48 86', '#E5749B', 3.6) + oval(46, 56, 27, 16, '#F9A8C5', -8) + oval(38, 54, 18, 9, '#F58FB4', -8)
+    + line('M66 52Q86 42 70 28Q60 18 70 12', '#F9A8C5', 8) + oval(74, 13, 10, 8.5, '#F9A8C5') + shape('M82 9Q95 11 91 25Q86 22 81 18Z', '#FFF3E6') + shape('M89 17Q93 20 91 26Q87 24 85 20Z', ink) + eye(75, 11.5, 2.6),
+  peacock: '<g transform="translate(50 96) scale(.76) translate(-50 -96)">' + [-66, -44, -22, 0, 22, 44, 66].map((a) => `<g transform="rotate(${a} 50 74)">${oval(50, 34, 10.5, 30, '#5FA87C') + oval(50, 17, 7.5, 8.5, '#FFC94D') + oval(50, 18, 4.6, 5.4, blue)}</g>`).join('')
+    + oval(50, 76, 13, 19, blue) + oval(50, 50, 9.5, 9.5, blue) + shape('M46 52L50 60L54 52Z', '#FFC94D') + line('M50 41V31M46 42L42 33M54 42L58 33', blue, 2.6)
+    + oval(46.5, 48, 2, 2, white) + oval(53.5, 48, 2, 2, white) + '</g>',
+};
+document.body.innerHTML = Object.entries(guests).map(([name, art]) => `<svg viewBox="0 0 100 100" id="${name}">${art}</svg>`).join('');
+</script>

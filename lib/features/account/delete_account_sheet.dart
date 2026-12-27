@@ -93,8 +93,9 @@ class _DeleteAccountFormState extends State<DeleteAccountForm> {
                 const Text('Delete your account?', style: Bloom.title),
                 const SizedBox(height: 10),
                 Text(
-                  'This permanently deletes your profile, scores, check-ins, '
-                  "test results and tasks. We can't get them back. "
+                  'This permanently deletes your profile, scores, check-ins, test '
+                  "results, garden and cases, and your flowers to and from "
+                  "others. We can't get them back. "
                   '${widget.needsPassword ? 'Enter your password to confirm.' : 'You will confirm with ${widget.provider} first.'}',
                   style: const TextStyle(fontSize: 16, height: 1.5),
                 ),

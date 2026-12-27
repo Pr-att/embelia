@@ -15,7 +15,7 @@ import 'package:embelia/features/health/check_ins.dart';
 ///  * Being underweight loses points. The original only looks at high BMI.
 ///
 /// Age, illness, mental health, family history and job never change the score,
-/// and neither do completed tasks. It moves only when these habits do.
+/// and neither does the garden. It moves only when these habits do.
 ///
 /// Sleep and activity come from the last week of daily check-ins when there are
 /// enough of them, and from the questionnaire otherwise.

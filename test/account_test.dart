@@ -3,6 +3,7 @@ import 'package:embelia/features/account/auth_service.dart';
 import 'package:embelia/features/account/sign_in_cubit.dart';
 import 'package:embelia/features/assistant/chat_cubit.dart';
 import 'package:embelia/features/assistant/open_ai.dart';
+import 'package:embelia/features/post/flower_post.dart';
 import 'package:embelia/features/reminders/reminder_service.dart';
 import 'package:embelia/features/user/user_repository.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -62,6 +63,14 @@ class FakeUsers implements UserRepository {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+class FakePost implements FlowerPost {
+  @override
+  Future<void> removeAll() async => calls.add('delete pairs');
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class FakeReminders implements ReminderService {
   @override
   Future<void> stopAll() async => calls.add('stop reminders');
@@ -100,6 +109,7 @@ void main() {
     account = AccountCubit(
         auth: auth,
         users: users,
+        post: FakePost(),
         reminders: FakeReminders(),
         openAi: FakeOpenAi(),
         chat: FakeChat());
@@ -110,6 +120,7 @@ void main() {
     expect(await account.deleteAccount(password: 'secret12'), isNull);
     expect(calls, [
       'confirm secret12',
+      'delete pairs',
       'delete records a@b.com',
       'delete account',
       ..._leaving,
@@ -137,7 +148,7 @@ void main() {
   test('records that cannot be deleted keep the account', () async {
     users.error = Exception('offline');
     expect(await account.deleteAccount(password: 'x'), contains("couldn't"));
-    expect(calls, ['confirm x']);
+    expect(calls, ['confirm x', 'delete pairs']);
   });
 
   test('a failed sign-out keeps the user in', () async {
