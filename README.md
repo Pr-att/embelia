@@ -24,6 +24,9 @@ Android, iOS, macOS, Web, Windows, and Linux from a single codebase.
   full heart score until you add your test results. See [below](#the-heart-model).
 - ☀️ **Daily check-in** — three taps for sleep, activity and mood. Four in a week
   and the health score uses your real days instead of a one-time guess.
+- ⌚ **Apple Health** — optional on iPhone. Fills in sleep and activity, so the
+  check-in is one tap. This data is never sent to Gemini.
+- 🗑️ **Account deletion** — from settings, with everything stored for you.
 - 🎨 **Bloom design** — one font family, colour blocks and a daisy that opens as
   your health score rises. Shared pieces live in `lib/ui/bloom.dart`.
 

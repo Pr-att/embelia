@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:meta/meta.dart';
@@ -29,6 +31,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
   int xp = 0;
   int currentStreak = 0;
   int longestStreak = 0;
+  int lostStreak = 0;
   String? lastActiveDate;
   _LastCompletion? _lastCompletion;
 
@@ -121,7 +124,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     // This cubit outlives a sign-out, so drop the previous user's totals.
     answers = {};
     totalTask = streak = prizeMoney = xp = 0;
-    currentStreak = longestStreak = 0;
+    currentStreak = longestStreak = lostStreak = 0;
     lastActiveDate = null;
     final userData = UserDataSchema(
       email: UserAuth().userEmail,
@@ -155,6 +158,10 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
         current: s.currentStreak,
         lastActiveDate: s.lastActiveDate,
         now: DateTime.now());
+    lostStreak = ScoreEngine.savableStreak(
+        stored: s.currentStreak,
+        lastActiveDate: s.lastActiveDate,
+        now: DateTime.now());
     longestStreak = s.longestStreak;
     lastActiveDate = s.lastActiveDate;
     // The displayed streak is now the day-based currentStreak.
@@ -178,12 +185,72 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     answers = {...answers, HeartScore.field: readings};
   }
 
-  /// Stores today's check-in, replacing an earlier one from today. Shows it
-  /// first: offline, Firestore only finishes the write once it reconnects.
+  /// Spends coins to pick a lost streak up where it ended.
+  Future<void> saveStreak() async {
+    if (lostStreak == 0 || prizeMoney < ScoreEngine.streakCost) return;
+    final lost = lostStreak;
+    lostStreak = 0; // A second tap must not pay twice.
+    // Anything done today already started a new streak of 1.
+    final days = lost + currentStreak;
+    final now = DateTime.now();
+    final active = currentStreak > 0
+        ? lastActiveDate!
+        : ScoreEngine.localDateString(
+            DateTime(now.year, now.month, now.day - 1));
+    try {
+      await data.doc(UserAuth().userEmail).update({
+        'prizeMoney': FieldValue.increment(-ScoreEngine.streakCost),
+        'currentStreak': days,
+        'longestStreak': max(longestStreak, days),
+        'lastActiveDate': active,
+      });
+    } catch (e) {
+      logger.e('saveStreak failed: $e');
+      lostStreak = lost;
+      emit(_loadedState());
+      return;
+    }
+    prizeMoney -= ScoreEngine.streakCost;
+    streak = currentStreak = days;
+    longestStreak = max(longestStreak, days);
+    lastActiveDate = active;
+    // An Undo from before this would bring back the old totals.
+    _lastCompletion = null;
+    emit(_loadedState());
+  }
+
+  /// Adds what Apple Health knows about the days before today.
+  Future<void> fillCheckIns(Map<String, CheckIn> measured) async {
+    final missing = CheckIns.from(answers).missing(measured, DateTime.now());
+    if (missing.isEmpty) return;
+    final saved = {
+      for (final MapEntry(:key, :value) in missing.entries)
+        key: CheckIns.toMap(value)
+    };
+    await data
+        .doc(UserAuth().userEmail)
+        .set({CheckIns.field: saved}, SetOptions(merge: true));
+    answers = {
+      ...answers,
+      CheckIns.field: {...?answers[CheckIns.field] as Map?, ...saved},
+    };
+    emit(_loadedState());
+  }
+
+  /// Stores today's check-in, replacing an earlier one from today. It counts
+  /// towards the streak like a task does. Shows it first: offline, Firestore
+  /// only finishes the write once it reconnects.
   Future<void> saveCheckIn(CheckIn checkIn) async {
-    final before = answers;
-    final day = ScoreEngine.localDateString(DateTime.now());
+    final before = (answers, currentStreak, longestStreak, lastActiveDate);
+    final now = DateTime.now();
+    final day = ScoreEngine.localDateString(now);
     final saved = CheckIns.toMap(checkIn);
+    streak = currentStreak = ScoreEngine.updateStreak(
+        current: currentStreak, lastActiveDate: lastActiveDate, now: now);
+    longestStreak = max(longestStreak, currentStreak);
+    lastActiveDate = day;
+    // An Undo from before this would bring back the old streak.
+    _lastCompletion = null;
     answers = {
       ...answers,
       CheckIns.field: {...?answers[CheckIns.field] as Map?, day: saved},
@@ -192,10 +259,16 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
     try {
       await data.doc(UserAuth().userEmail).update({
         FieldPath([CheckIns.field, day]): saved,
+        FieldPath(const ['currentStreak']): currentStreak,
+        FieldPath(const ['longestStreak']): longestStreak,
+        FieldPath(const ['lastActiveDate']): lastActiveDate,
       });
     } catch (e) {
       logger.e('saveCheckIn failed: $e');
-      answers = before;
+      answers = before.$1;
+      streak = currentStreak = before.$2;
+      longestStreak = before.$3;
+      lastActiveDate = before.$4;
       emit(_loadedState());
       rethrow;
     }
@@ -400,6 +473,7 @@ class UserDataFirebaseCubit extends Cubit<UserDataFirebaseState> {
         totalTask: totalTask,
         streak: streak,
         longestStreak: longestStreak,
+        lostStreak: prizeMoney >= ScoreEngine.streakCost ? lostStreak : 0,
         prizeMoney: prizeMoney,
         xp: xp,
         taskName: taskName,

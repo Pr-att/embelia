@@ -4,12 +4,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../authentication/user_auth.dart';
 import '../../geminiAI/chat_bot_cubit.dart';
 import '../../ui/bloom.dart';
+import '../../utils/apple_health.dart';
 import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import 'auth_cubit.dart';
+import 'delete_account_sheet.dart';
 
-Future<void> showSettingsSheet(BuildContext context) => showBloomSheet(
-      context,
+Future<void> showSettingsSheet(BuildContext home) => showBloomSheet(
+      home,
       (context) => BlocBuilder<AuthCubit, AuthState>(
         builder: (context, state) => SettingsView(
           name: UserAuth.displayName,
@@ -19,17 +21,28 @@ Future<void> showSettingsSheet(BuildContext context) => showBloomSheet(
           error: state is AuthError ? "Couldn't sign out. Try again." : null,
           onReminder: setReminder,
           onSignOut: () async {
-            context.read<ChatBotCubit>().reset();
             final auth = context.read<AuthCubit>();
-            // Signing out clears saved settings, so stop the reminders too.
-            for (final r in Reminder.values) {
-              await setReminder(r, false);
-            }
+            await forgetUser(context);
             if (context.mounted) await auth.signOut(context);
+          },
+          appleHealth: AppleHealth.supported ? AppleHealth.isOn : null,
+          onAppleHealth: AppleHealth.set,
+          onDelete: () {
+            Navigator.pop(context);
+            showDeleteAccountSheet(home);
           },
         ),
       ),
     );
+
+/// Drops what this phone holds of the user besides their saved settings, which
+/// signing out clears.
+Future<void> forgetUser(BuildContext context) async {
+  context.read<ChatBotCubit>().reset();
+  for (final r in Reminder.values) {
+    await setReminder(r, false);
+  }
+}
 
 const notificationsOff =
     "Allow notifications for Embelia in your phone's settings first.";
@@ -53,7 +66,10 @@ class SettingsView extends StatefulWidget {
       required this.signingOut,
       this.error,
       required this.onReminder,
-      required this.onSignOut});
+      required this.onSignOut,
+      this.appleHealth,
+      required this.onAppleHealth,
+      required this.onDelete});
 
   final String name;
   final String email;
@@ -63,12 +79,18 @@ class SettingsView extends StatefulWidget {
   final Future<bool> Function(Reminder, bool) onReminder;
   final VoidCallback onSignOut;
 
+  /// Whether Apple Health is connected. Null on phones without it.
+  final bool? appleHealth;
+  final Future<bool> Function(bool) onAppleHealth;
+  final VoidCallback onDelete;
+
   @override
   State<SettingsView> createState() => _SettingsViewState();
 }
 
 class _SettingsViewState extends State<SettingsView> {
   late final _on = {...widget.reminders};
+  late bool _health = widget.appleHealth ?? false;
   bool _refused = false;
 
   Future<void> _toggle(Reminder r, bool on) async {
@@ -81,16 +103,17 @@ class _SettingsViewState extends State<SettingsView> {
     });
   }
 
-  Widget _switch(Reminder r, String title, String when) =>
+  Widget _switch(
+          String title, String detail, bool value, ValueChanged<bool> set) =>
       SwitchListTile.adaptive(
         contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
         activeTrackColor: Bloom.blue,
         title: Text(title,
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        subtitle: Text(when,
+        subtitle: Text(detail,
             style: const TextStyle(fontSize: 14, color: Bloom.muted)),
-        value: _on[r] ?? false,
-        onChanged: (on) => _toggle(r, on),
+        value: value,
+        onChanged: set,
       );
 
   @override
@@ -112,10 +135,23 @@ class _SettingsViewState extends State<SettingsView> {
                 borderRadius: BorderRadius.circular(28),
                 clipBehavior: Clip.antiAlias,
                 child: Column(children: [
-                  _switch(
-                      Reminder.checkIn, 'Morning check-in', 'Daily at 9 am'),
-                  _switch(Reminder.water, 'Water reminder',
-                      'Every 2 hours, 9 am to 9 pm'),
+                  if (widget.appleHealth != null)
+                    _switch('Apple Health', 'Fills in your sleep and activity',
+                        _health, (on) async {
+                      setState(() => _health = on);
+                      final now = await widget.onAppleHealth(on);
+                      if (mounted) setState(() => _health = now);
+                    }),
+                  for (final (r, title, detail) in const [
+                    (Reminder.checkIn, 'Morning check-in', 'Daily at 9 am'),
+                    (
+                      Reminder.water,
+                      'Water reminder',
+                      'Every 2 hours, 9 am to 9 pm'
+                    ),
+                  ])
+                    _switch(
+                        title, detail, _on[r] ?? false, (on) => _toggle(r, on)),
                 ]),
               ),
               if (_refused)
@@ -137,6 +173,11 @@ class _SettingsViewState extends State<SettingsView> {
                 onPressed: widget.signingOut ? null : widget.onSignOut,
                 icon: const Icon(Icons.logout_rounded, size: 20),
                 label: Text(widget.signingOut ? 'Signing out' : 'Sign out'),
+              ),
+              TextButton(
+                onPressed: widget.signingOut ? null : widget.onDelete,
+                style: TextButton.styleFrom(foregroundColor: Bloom.error),
+                child: const Text('Delete account'),
               ),
             ],
           ),

@@ -11,6 +11,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../authentication/user_auth.dart';
 import '../../ui/add_task_sheet.dart';
+import '../../utils/apple_health.dart';
+import '../../utils/check_ins.dart';
 import '../../utils/constants.dart';
 import '../../utils/notification_service.dart';
 import '../../utils/score_engine.dart';
@@ -38,6 +40,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Recommendation>? _recommended;
   bool _failed = false;
 
+  /// Today, according to Apple Health.
+  CheckIn? _measured;
+  AppLifecycleListener? _resume;
+
   @override
   void initState() {
     super.initState();
@@ -54,6 +60,8 @@ class _HomeScreenState extends State<HomeScreen> {
         .start()
         .catchError((Object e) => logger.e('Reminders failed: $e'));
     _load();
+    // The night's sleep is usually in by the time the app is opened again.
+    _resume = AppLifecycleListener(onResume: _readHealth);
     // Keeps the "min left" labels honest, and starts the new day (missed tasks,
     // lapsed streak, fresh tasks) if the app stays open past midnight.
     var day = DateTime.now().day;
@@ -112,9 +120,24 @@ class _HomeScreenState extends State<HomeScreen> {
       await UserAuth().getUserName();
       if (!mounted) return;
       setState(() {});
+      _readHealth();
       await _addStarterTasks(_cubit, chat);
     } catch (e) {
       _fail(e);
+    }
+  }
+
+  Future<void> _readHealth() async {
+    if (!AppleHealth.isOn) return setState(() => _measured = null);
+    try {
+      final now = DateTime.now();
+      final week = await AppleHealth.week(now);
+      if (!mounted) return;
+      setState(() => _measured = week[ScoreEngine.localDateString(now)]);
+      // Only once the user's record is in, or it would look empty.
+      if (_data != null) await _cubit.fillCheckIns(week);
+    } catch (e) {
+      logger.e('Filling in from Apple Health failed: $e');
     }
   }
 
@@ -129,6 +152,7 @@ class _HomeScreenState extends State<HomeScreen> {
       s.cancel();
     }
     _minute?.cancel();
+    _resume?.dispose();
     super.dispose();
   }
 
@@ -162,7 +186,10 @@ class _HomeScreenState extends State<HomeScreen> {
           onComplete: _cubit.completeTask,
           onAddRecommended: (r) => addTask(_cubit, r.name, r.hours),
           onAddTask: () => showAddTaskSheet(context),
-          onProfile: () => showSettingsSheet(context),
+          onProfile: () => showSettingsSheet(context).then((_) {
+            // Apple Health may have been switched there.
+            if (mounted) _readHealth();
+          }),
           onScore: () {
             _data?.health == null
                 ? context.pushNamed(MyAppRouteConstants.userHeathProfile)
@@ -170,6 +197,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     onSaveReadings: _cubit.saveReadings);
           },
           onCheckIn: _cubit.saveCheckIn,
+          measured: _measured,
+          onConnectHealth: !AppleHealth.supported || AppleHealth.isOn
+              ? null
+              : () async {
+                  if (await AppleHealth.set(true) && mounted)
+                    await _readHealth();
+                },
+          onSaveStreak: _cubit.saveStreak,
           onRemind: Reminder.checkIn.isOn
               ? null
               : () async {

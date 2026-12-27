@@ -2,6 +2,18 @@ import 'package:embelia/utils/score_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('only a streak that just ended can be saved', () {
+    int savable(int stored, String? last) => ScoreEngine.savableStreak(
+        stored: stored, lastActiveDate: last, now: DateTime(2026, 3, 10, 8));
+    expect(savable(6, '2026-03-10'), 0);
+    expect(savable(6, '2026-03-09'), 0); // Still alive.
+    expect(savable(6, '2026-03-08'), 6);
+    expect(savable(6, '2026-03-07'), 6);
+    expect(savable(6, '2026-03-06'), 0); // Too long ago.
+    expect(savable(1, '2026-03-08'), 0);
+    expect(savable(6, null), 0);
+  });
+
   // A fixed "now" so all time-relative records are deterministic. Local noon
   // keeps day-boundary math away from midnight edges.
   final now = DateTime(2026, 6, 19, 12, 0);

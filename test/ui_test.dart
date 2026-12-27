@@ -5,6 +5,7 @@ import 'package:embelia/screens/InitialScreen/initial_screen.dart';
 import 'package:embelia/screens/chat_bot.dart';
 import 'package:embelia/screens/faq/faq.dart';
 import 'package:embelia/screens/faq/faq_provider_cubit.dart';
+import 'package:embelia/screens/homeScreen/delete_account_sheet.dart';
 import 'package:embelia/screens/homeScreen/home_view.dart';
 import 'package:embelia/screens/homeScreen/readings_sheet.dart';
 import 'package:embelia/screens/homeScreen/score_sheet.dart';
@@ -99,6 +100,7 @@ Widget home(
         List<TaskRecord>? tasks,
         bool failed = false,
         Future<void> Function(String)? onComplete,
+        CheckIn? measured,
         Future<void> Function(CheckIn)? onCheckIn}) =>
     HomeView(
         name: 'Alex',
@@ -113,6 +115,9 @@ Widget home(
         onProfile: () {},
         onScore: () {},
         onCheckIn: onCheckIn ?? (_) async {},
+        measured: measured,
+        onConnectHealth: measured == null ? () {} : null,
+        onSaveStreak: () {},
         onRemind: () {});
 
 Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
@@ -151,6 +156,13 @@ Widget inShell(int index, Widget child) => Scaffold(
     bottomNavigationBar:
         BloomNavBar(index: index, onSelect: (_) {}, onAdd: () {}));
 
+const _measured = (sleep: 7.2, minutes: 34, mood: null);
+
+Widget deleteForm(bool needsPassword,
+        {Future<String?> Function(String?)? onDelete}) =>
+    sheet(DeleteAccountForm(
+        needsPassword: needsPassword, onDelete: onDelete ?? (_) async => null));
+
 Widget score(Map<String, dynamic> answers) => sheet(ScoreView(
     score: HealthScore.from(answers)!,
     heart: HeartScore.from(answers),
@@ -173,6 +185,23 @@ final screens = <String, Widget Function()>{
   'home_first_check_in': () =>
       inShell(0, home(data: _checkedIn(1), tasks: _tasks)),
   'home_week': () => inShell(0, home(data: _checkedIn(20), tasks: _tasks)),
+  'home_measured': () => inShell(
+      0,
+      home(
+          data: UserDataFirebaseLoaded(
+              health: HealthScore.from(healthy),
+              lostStreak: 6,
+              totalTask: 5,
+              streak: 0,
+              longestStreak: 9,
+              prizeMoney: 240,
+              xp: 860,
+              taskName: '',
+              isTaskComplete: false,
+              time: null,
+              currentTime: null),
+          tasks: _tasks,
+          measured: _measured)),
   'home_no_score': () => inShell(0, home(data: _oldProfile, tasks: _tasks)),
   'score': () => score({
         ...person,
@@ -206,7 +235,12 @@ final screens = <String, Widget Function()>{
       reminders: const {Reminder.water: true},
       signingOut: false,
       onReminder: (_, on) async => on,
-      onSignOut: () {})),
+      onSignOut: () {},
+      appleHealth: true,
+      onAppleHealth: (on) async => on,
+      onDelete: () {})),
+  'delete_account': () => deleteForm(true),
+  'delete_google_account': () => deleteForm(false),
 };
 
 Widget app(Widget screen, {double text = 1}) => BlocProvider(
@@ -266,7 +300,7 @@ void main() {
 
   testWidgets('ticking a task saves it once and restores it if saving fails',
       (tester) async {
-    phone(tester, const Size(390, 844));
+    phone(tester, const Size(390, 1200));
     final saved = <String>[];
     await tester.pumpWidget(app(inShell(
         0,
@@ -306,6 +340,53 @@ void main() {
     expect(saved, [(sleep: 7.0, minutes: 30, mood: 4)]);
     expect(find.textContaining("couldn't save"), findsOneWidget);
     expect(find.text('How many hours did you sleep?'), findsOneWidget);
+  });
+
+  testWidgets('with Apple Health a check-in is one tap, or can be corrected',
+      (tester) async {
+    phone(tester, const Size(390, 844));
+    final saved = <CheckIn>[];
+    Future<void> open() => tester.pumpWidget(app(inShell(
+        0,
+        home(
+            data: _data,
+            tasks: _tasks,
+            measured: _measured,
+            onCheckIn: (c) async => saved.add(c)))));
+    await open();
+    await settle(tester);
+    expect(find.textContaining('7.2 hours of sleep'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Good'));
+    await settle(tester);
+    expect(saved.single, (sleep: 7.2, minutes: 34, mood: 4));
+    // The test's data never changes, so the card asks again.
+    await tester.tap(find.text('Change'));
+    for (final label in ['5', 'None', 'Low']) {
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, label));
+    }
+    await settle(tester);
+    expect(saved.last, (sleep: 5.0, minutes: 0, mood: 2));
+  });
+
+  testWidgets('deleting an account needs the password and shows errors',
+      (tester) async {
+    phone(tester, const Size(390, 844));
+    final tried = <String?>[];
+    await tester.pumpWidget(app(deleteForm(true, onDelete: (p) async {
+      tried.add(p);
+      return "That password isn't right.";
+    })));
+    final button = find.text('Delete my account');
+    await tester.tap(button);
+    await settle(tester);
+    expect(tried, isEmpty);
+    expect(find.text('Enter your password'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'secret12');
+    await tester.tap(button);
+    await settle(tester);
+    expect(tried, ['secret12']);
+    expect(find.text("That password isn't right."), findsOneWidget);
   });
 
   testWidgets('rows keep their state when a task above them goes away', (
