@@ -1,8 +1,17 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    // A user's record and everything under it (their tasks) is theirs alone.
+    // Records are keyed by the email address on the account.
+    match /users/{email}/{document=**} {
+      allow read, write: if request.auth.token.email == email;
     }
+
+    // Shared list, edited only from the Firebase console.
+    match /recommendedTasks/{task} {
+      allow read: if request.auth != null;
+    }
+
+    // Anything not listed above is denied.
   }
 }
