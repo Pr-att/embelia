@@ -1,10 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../constants.dart';
 import '../localStorage/local_storage.dart';
+import '../utils/constants.dart';
 
 class UserAuth extends ChangeNotifier {
   static GoogleSignInAccount? _user;
@@ -15,16 +18,9 @@ class UserAuth extends ChangeNotifier {
       _user?.email ??
       LocalStorage.getString('email');
 
-  Future<void> getUserName() async {
-    final snapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(userEmail)
-        .get();
-    if (!snapshot.exists) return;
-    final name = snapshot.data()?['name'];
-    if (name is String) {
-      await LocalStorage.setString('name', name);
-    }
+  /// Remembers the name in the user's record for [userName].
+  static Future<void> saveName(Object? name) async {
+    if (name is String) await LocalStorage.setString('name', name);
   }
 
   dynamic get userName =>
@@ -50,7 +46,10 @@ class UserAuth extends ChangeNotifier {
     _user = user;
   }
 
-  static GoogleSignIn googleSignIn = GoogleSignIn(
+  static final GoogleSignIn googleSignIn = GoogleSignIn(
+    // Without this, Google's iOS code closes the app. Null on Android, which
+    // doesn't need it.
+    clientId: Firebase.app().options.iosClientId,
     scopes: ['email'],
   );
 
@@ -71,6 +70,27 @@ class UserAuth extends ChangeNotifier {
     return _user;
   }
 
+  /// Off unless built with --dart-define=APPLE_SIGN_IN=true, because Apple only
+  /// allows it for paid developer accounts. The README lists the other steps.
+  static bool get appleSupported =>
+      const bool.fromEnvironment('APPLE_SIGN_IN') &&
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  static AppleAuthProvider get _apple => AppleAuthProvider()
+    ..addScope('email')
+    ..addScope('name');
+
+  /// Returns false if the user cancelled.
+  static Future<bool> signInWithApple() async {
+    try {
+      await FirebaseAuth.instance.signInWithProvider(_apple);
+      return true;
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'canceled') return false;
+      rethrow;
+    }
+  }
+
   static Future<AuthCredential> _credential(GoogleSignInAccount account) async {
     final googleAuth = await account.authentication;
     return GoogleAuthProvider.credential(
@@ -79,14 +99,17 @@ class UserAuth extends ChangeNotifier {
     );
   }
 
-  static bool get hasPassword =>
+  static bool _uses(String provider) =>
       FirebaseAuth.instance.currentUser?.providerData
-          .any((p) => p.providerId == EmailAuthProvider.PROVIDER_ID) ??
+          .any((p) => p.providerId == provider) ??
       false;
 
+  static bool get hasPassword => _uses(EmailAuthProvider.PROVIDER_ID);
+  static bool get hasApple => _uses(AppleAuthProvider.PROVIDER_ID);
+
   /// Deletes everything stored for the signed-in user, then the account.
-  /// Without a [password] they confirm with Google. Returns false if they
-  /// cancelled that.
+  /// Without a [password] they confirm with Apple or Google. Returns false if
+  /// they cancelled that.
   static Future<bool> deleteAccount({String? password}) async {
     final user = FirebaseAuth.instance.currentUser!;
     // Firebase wants a fresh sign-in before it deletes an account. Doing that
@@ -94,7 +117,27 @@ class UserAuth extends ChangeNotifier {
     if (password != null) {
       await user.reauthenticateWithCredential(
           EmailAuthProvider.credential(email: user.email!, password: password));
+    } else if (hasApple) {
+      final String? code;
+      try {
+        code = (await user.reauthenticateWithProvider(_apple))
+            .additionalUserInfo
+            ?.authorizationCode;
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'canceled') return false;
+        rethrow;
+      }
+      // Apple requires this. Failing here must not keep the user's data.
+      try {
+        if (code != null) {
+          await FirebaseAuth.instance.revokeTokenWithAuthorizationCode(code);
+        }
+      } catch (e) {
+        logger.e('Apple did not end the sign-in: $e');
+      }
     } else {
+      // Otherwise it reuses the last account without asking.
+      await googleSignIn.signOut();
       final account = await googleSignIn.signIn();
       if (account == null) return false;
       await user.reauthenticateWithCredential(await _credential(account));

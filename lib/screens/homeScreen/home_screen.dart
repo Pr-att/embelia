@@ -41,6 +41,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Recommendation>? _recommended;
   bool _failed = false;
 
+  /// The score or the questionnaire is about to open.
+  bool _opening = false;
+
   /// Today, according to Apple Health.
   CheckIn? _measured;
   AppLifecycleListener? _resume;
@@ -114,11 +117,13 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await _cubit.init();
       if (!mounted) return;
-      if (!await _cubit.doesUserHealthProfileExist()) {
-        if (mounted) context.goNamed(MyAppRouteConstants.userHeathProfile);
+      await UserAuth.setProfileReady(_cubit.profileCreated);
+      if (!mounted) return;
+      if (!_cubit.profileCreated) {
+        context.goNamed(MyAppRouteConstants.userHeathProfile);
         return;
       }
-      await UserAuth().getUserName();
+      await UserAuth.saveName(_cubit.answers['name']);
       if (!mounted) return;
       setState(() {});
       _readHealth();
@@ -182,7 +187,7 @@ class _HomeScreenState extends State<HomeScreen> {
           data: _data,
           tasks: _tasks,
           recommended: _recommended,
-          failed: _failed && _data == null,
+          failed: _failed && (_data == null || _tasks == null),
           onRetry: _load,
           onComplete: _cubit.completeTask,
           onAddRecommended: (r) => addTask(_cubit, r.name, r.hours),
@@ -191,8 +196,22 @@ class _HomeScreenState extends State<HomeScreen> {
             // Apple Health may have been switched there.
             if (mounted) _readHealth();
           }),
-          onScore: () {
-            _data?.health == null
+          opening: _opening,
+          onScore: () async {
+            // Both forms send every answer back, so they must not start from
+            // an old copy.
+            if (_opening) return;
+            setState(() => _opening = true);
+            await _cubit.fresh;
+            if (!context.mounted) return;
+            setState(() => _opening = false);
+            // Not on top of whatever the user moved on to: another tab, or a
+            // sheet.
+            if (!TickerMode.valuesOf(context).enabled ||
+                Navigator.of(context, rootNavigator: true).canPop()) {
+              return;
+            }
+            _cubit.health == null
                 ? context.pushNamed(MyAppRouteConstants.userHeathProfile)
                 : showScoreSheet(context, _cubit.answers,
                     onSaveReadings: _cubit.saveReadings);

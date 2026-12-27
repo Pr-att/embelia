@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -19,8 +20,8 @@ class _InitialScreenState extends State<InitialScreen> {
   /// The form stays hidden until we know there is no session to restore, so
   /// returning users go from the flower straight into the app.
   bool _ready = false;
-  bool _googleBusy = false;
-  String? _googleError;
+  bool _busy = false;
+  String? _error;
 
   @override
   void initState() {
@@ -38,24 +39,26 @@ class _InitialScreenState extends State<InitialScreen> {
     });
   }
 
-  Future<void> _google() async {
+  /// Signs in with [provider]. [signIn] says false if the user cancelled.
+  Future<void> _with(String provider, Future<bool> Function() signIn) async {
     setState(() {
-      _googleBusy = true;
-      _googleError = null;
+      _busy = true;
+      _error = null;
     });
     try {
-      final account = await UserAuth.signInWithGoogle();
-      // A null account means the user dismissed the picker.
-      if (account != null) {
+      if (await signIn()) {
         await LocalStorage.setString('email', UserAuth().userEmail);
         await LocalStorage.setString('name', UserAuth().userName);
         if (mounted) await openApp(context);
       }
     } catch (e) {
-      logger.e('Google sign-in failed: $e');
-      _googleError = "Google sign-in didn't work. Please try again.";
+      logger.e('$provider sign-in failed: $e');
+      _error = e is FirebaseAuthException &&
+              e.code == 'account-exists-with-different-credential'
+          ? 'That email already has an account. Sign in the way you did before.'
+          : "$provider sign-in didn't work. Please try again.";
     }
-    if (mounted) setState(() => _googleBusy = false);
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -63,13 +66,13 @@ class _InitialScreenState extends State<InitialScreen> {
       BlocBuilder<AuthInitCubit, AuthInitState>(
         builder: (context, state) => SignInView(
           ready: _ready,
-          busy: _googleBusy ||
+          busy: _busy ||
               state is AuthInitSignInLoading ||
               state is AuthInitSignUpLoading,
           error: switch (state) {
             AuthInitSignedInError(:final error) => error,
             AuthInitSignedUpError(:final error) => error,
-            _ => _googleError,
+            _ => _error,
           },
           onSignIn: (email, password) => context
               .read<AuthInitCubit>()
@@ -82,7 +85,11 @@ class _InitialScreenState extends State<InitialScreen> {
                   password: password,
                   context: context,
                   name: name),
-          onGoogle: _google,
+          onGoogle: () => _with(
+              'Google', () async => await UserAuth.signInWithGoogle() != null),
+          onApple: UserAuth.appleSupported
+              ? () => _with('Apple', UserAuth.signInWithApple)
+              : null,
         ),
       );
 }
@@ -95,7 +102,8 @@ class SignInView extends StatefulWidget {
       required this.error,
       required this.onSignIn,
       required this.onSignUp,
-      required this.onGoogle});
+      required this.onGoogle,
+      this.onApple});
 
   final bool ready;
   final bool busy;
@@ -103,6 +111,9 @@ class SignInView extends StatefulWidget {
   final void Function(String email, String password) onSignIn;
   final void Function(String name, String email, String password) onSignUp;
   final VoidCallback onGoogle;
+
+  /// Null where Apple sign-in isn't available.
+  final VoidCallback? onApple;
 
   @override
   State<SignInView> createState() => _SignInViewState();
@@ -295,6 +306,12 @@ class _SignInViewState extends State<SignInView> {
                 icon: Image.asset('assets/images/google_icon.png', height: 22),
                 label: const Text('Continue with Google'),
               ),
+              if (widget.onApple != null)
+                TextButton.icon(
+                  onPressed: widget.busy ? null : widget.onApple,
+                  icon: const Icon(Icons.apple, size: 26),
+                  label: const Text('Continue with Apple'),
+                ),
             ],
           ),
         ),

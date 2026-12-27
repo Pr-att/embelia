@@ -24,6 +24,7 @@ class HomeView extends StatefulWidget {
       required this.onAddTask,
       required this.onProfile,
       required this.onScore,
+      this.opening = false,
       required this.onCheckIn,
       this.measured,
       this.onConnectHealth,
@@ -44,6 +45,9 @@ class HomeView extends StatefulWidget {
 
   /// Explains the score, or asks the questions it needs.
   final VoidCallback onScore;
+
+  /// [onScore] is waiting for the server.
+  final bool opening;
   final Future<void> Function(CheckIn) onCheckIn;
 
   /// Today's sleep and activity from Apple Health.
@@ -217,8 +221,12 @@ class _HomeViewState extends State<HomeView> {
             ),
             if (data != null)
               TextButton(
-                  onPressed: widget.onScore,
-                  child: Text(score != null ? 'See why' : 'Answer')),
+                  onPressed: widget.opening ? null : widget.onScore,
+                  child: Text(widget.opening
+                      ? 'Loading'
+                      : score != null
+                          ? 'See why'
+                          : 'Answer')),
           ]),
         ),
         const SizedBox(height: 8),

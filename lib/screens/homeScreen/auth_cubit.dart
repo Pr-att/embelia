@@ -39,7 +39,7 @@ class AuthCubit extends Cubit<AuthState> {
         'wrong-password' ||
         'invalid-credential' =>
           "That password isn't right.",
-        'user-mismatch' => 'Choose the Google account you signed in with.',
+        'user-mismatch' => 'Choose the account you signed in with.',
         'too-many-requests' => 'Too many tries. Wait a while and try again.',
         _ => _deleteFailed,
       };

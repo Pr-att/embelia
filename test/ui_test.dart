@@ -5,6 +5,7 @@ import 'package:embelia/screens/InitialScreen/initial_screen.dart';
 import 'package:embelia/screens/chat_bot.dart';
 import 'package:embelia/screens/faq/faq.dart';
 import 'package:embelia/screens/faq/faq_provider_cubit.dart';
+import 'package:embelia/screens/homeScreen/open_ai_sheet.dart';
 import 'package:embelia/screens/homeScreen/delete_account_sheet.dart';
 import 'package:embelia/screens/homeScreen/home_view.dart';
 import 'package:embelia/screens/homeScreen/progress_sheet.dart';
@@ -130,7 +131,8 @@ Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
         error: error,
         onSignIn: onSignIn ?? (_, __) {},
         onSignUp: (_, __, ___) {},
-        onGoogle: () {});
+        onGoogle: () {},
+        onApple: () {});
 
 Widget chat(List<ChatMessage> messages, ChatBotState state,
         {ValueChanged<String>? onSend}) =>
@@ -164,7 +166,9 @@ const _measured = (sleep: 7.2, minutes: 34, mood: null);
 Widget deleteForm(bool needsPassword,
         {Future<String?> Function(String?)? onDelete}) =>
     sheet(DeleteAccountForm(
-        needsPassword: needsPassword, onDelete: onDelete ?? (_) async => null));
+        needsPassword: needsPassword,
+        provider: 'Google',
+        onDelete: onDelete ?? (_) async => null));
 
 Widget score(Map<String, dynamic> answers) => sheet(ScoreView(
     score: HealthScore.from(answers)!,
@@ -241,7 +245,13 @@ final screens = <String, Widget Function()>{
       onSignOut: () {},
       appleHealth: true,
       onAppleHealth: (on) async => on,
+      ownAi: false,
+      onAssistant: () {},
       onDelete: () {})),
+  'open_ai': () =>
+      sheet(OpenAiForm(on: false, onSave: (_) async => null, onRemove: () {})),
+  'open_ai_on': () =>
+      sheet(OpenAiForm(on: true, onSave: (_) async => null, onRemove: () {})),
   'progress': () => sheet(ProgressView(answers: month())),
   'progress_first_day': () => sheet(ProgressView(answers: month(1))),
   'progress_empty': () => sheet(const ProgressView(answers: {})),
