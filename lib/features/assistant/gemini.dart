@@ -9,7 +9,10 @@ class Gemini implements AiClient {
   final http.Client? _client;
 
   @override
-  Future<String> ask(List<ChatMessage> messages, {String? instructions}) async {
+  Future<String> ask(List<ChatMessage> messages, {String? instructions}) =>
+      _ask(messages, instructions).timeout(answerWithin);
+
+  Future<String> _ask(List<ChatMessage> messages, String? instructions) async {
     final model = GenerativeModel(
       model: 'gemini-3.5-flash-lite',
       apiKey: _apiKey,
