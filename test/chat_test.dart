@@ -9,7 +9,7 @@ import 'package:embelia/features/assistant/ai_client.dart';
 import 'package:embelia/features/assistant/chat_cubit.dart';
 import 'package:embelia/features/assistant/prompt.dart';
 import 'package:embelia/features/health/check_ins.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:embelia/features/user/user_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -40,20 +40,15 @@ class FakeUsers implements UserRepository {
   FakeUsers(this.record);
   final Map<String, dynamic> record;
 
-  final list = <TaskRecord>[];
-
   @override
   Future<Map<String, dynamic>?> cached(String email) async => record;
-  @override
-  Stream<List<TaskRecord>> tasks(String email) => Stream.value(list);
-
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 final _now = DateTime.now();
-String _ago(int days) => ScoreEngine.localDateString(
-    DateTime(_now.year, _now.month, _now.day - days));
+String _ago(int days) =>
+    dayKey(DateTime(_now.year, _now.month, _now.day - days));
 
 /// The phone's numbers appear nowhere else in the record.
 final _record = <String, dynamic>{
@@ -63,8 +58,10 @@ final _record = <String, dynamic>{
   'currentStreak': 6,
   'longestStreak': 9,
   'lastActiveDate': _ago(0),
-  'xp': 60,
-  'prizeMoney': 41,
+  'openCase': 'coffee',
+  'cases': {
+    'coffee': {_ago(1): true, _ago(2): false}
+  },
   'heartReadings': {'systolic': 131.0, 'diastolic': 84.0},
   CheckIns.field: {
     for (var day = 1; day <= 40; day++)
@@ -94,24 +91,7 @@ void main() {
 
   test('the AI sees everything but the phone\'s health data and who it is',
       () async {
-    final ms = _now.millisecondsSinceEpoch;
-    TaskRecord task(String name, TaskStatus status, int day) => TaskRecord(
-        taskName: name,
-        taskTotalTime: 1,
-        createdAt: ms,
-        dueAt: ms - day * 86400000 + 7200000,
-        status: status,
-        completedAt: status == TaskStatus.completed ? ms : null,
-        onTime: status == TaskStatus.completed ? true : null);
-    final data = healthForAi(
-        _record,
-        [
-          task('Walk', TaskStatus.active, 0),
-          task('Stretch', TaskStatus.completed, 0),
-          task('Read', TaskStatus.active, 5),
-          task('Swim', TaskStatus.missed, 50),
-        ],
-        _now);
+    final data = healthForAi(_record, _now);
 
     final sent = jsonEncode(data);
     for (final secret in ['3.33', '777', 'alex@example.com', 'Alex']) {
@@ -119,21 +99,20 @@ void main() {
     }
     expect(data['healthScore']['total'], 100);
     expect(
-        healthForAi({..._record, 'Smoking Habits': 'I smoke'}, [], _now)[
-            'healthScore']['lowest'],
+        healthForAi(
+                {..._record, 'Smoking Habits': 'I smoke'}, _now)['healthScore']
+            ['lowest'],
         ['Smoking']);
-    expect(data['tasks']['latestMissed'], [startsWith('Read, ')]);
-    expect(data['tasks']['latestCompleted'], [startsWith('Stretch, ')]);
     expect(data['testResults'],
         {'bloodPressureMmHg': '131/84, high but not urgent'});
-    expect(data['effort'], containsPair('streakDays', 6));
-    expect(data['effort'], containsPair('todayCounts', true));
-    expect(data['effort'], containsPair('xpToNextLevel', 140));
-    expect(data['tasks']['open'], [
-      {'name': 'Walk', 'hoursLeft': 2}
-    ]);
-    expect(
-        data['tasks']['last30Days'], {'done': 1, 'doneOnTime': 1, 'missed': 1});
+    expect(data['streak'], {'days': 6, 'best': 9, 'lastCheckIn': _ago(0)});
+    expect(data['gardenFlowers'], 41);
+    expect(data['openCase'], {
+      'question': 'Does late tea or coffee cost you sleep?',
+      'cluesSoFar': 2,
+      'cluesNeeded': 21,
+      'daysWithYes': 1,
+    });
     final days = data['checkIns']['last14Days'] as Map;
     expect(days, hasLength(14));
     expect(days[_ago(0)],
@@ -142,7 +121,7 @@ void main() {
   });
 
   test('works for a record with nothing in it', () {
-    final data = healthForAi({}, [], _now);
+    final data = healthForAi({}, _now);
     expect(jsonEncode(data), isNot(contains('null')));
     expect(data.keys, isNot(contains('testResults')));
   });
@@ -151,11 +130,11 @@ void main() {
     final gemini = FakeAi();
     final chat = await _chat(gemini);
     await chat.send('Hi');
-    expect(gemini.instructions, contains('"coins":41'));
-    _record['prizeMoney'] = 51;
-    addTearDown(() => _record['prizeMoney'] = 41);
+    expect(gemini.instructions, contains('"best":9'));
+    _record['longestStreak'] = 12;
+    addTearDown(() => _record['longestStreak'] = 9);
     await chat.send('And now?');
-    expect(gemini.instructions, contains('"coins":51'));
+    expect(gemini.instructions, contains('"best":12'));
     expect(gemini.instructions, contains(offTopic));
   });
 
@@ -198,7 +177,6 @@ void main() {
     final chat = await _chat(gemini, ownKey: true);
     await chat.send('Hi');
     expect(chat.state, isA<ChatFailed>());
-    expect(await chat.suggestTasks(), isEmpty);
     expect(gemini.asked, 0);
   });
 
@@ -211,35 +189,6 @@ void main() {
     await sending;
     expect(chat.messages, isEmpty);
     expect(chat.state, isA<ChatIdle>());
-  });
-
-  test('tasks for someone who signed out meanwhile are dropped', () async {
-    final gemini = FakeAi()..pending = Completer();
-    final chat = await _chat(gemini);
-    final tasks = chat.suggestTasks();
-    chat.clearChat();
-    gemini.pending!.complete('[{"taskName": "Walk", "taskLength": 1}]');
-    expect(await tasks, isEmpty);
-  });
-
-  test('reads task suggestions out of whatever the AI wraps them in', () async {
-    final gemini = FakeAi('Here you go:\n```json\n'
-        '[{"taskName": "Walk for 10 minutes", "taskLength": 3},'
-        ' {"taskName": "  "}, {"taskName": null}, "junk", 4,'
-        ' {"taskName": "Drink water", "taskLength": "soon"},'
-        ' {"taskName": "${'long ' * 20}"},'
-        ' {"taskName": "Rest", "taskLength": 900},'
-        ' {"taskName": "One too many"}]\n```');
-    final chat = await _chat(gemini);
-    expect(await chat.suggestTasks(), [
-      (name: 'Walk for 10 minutes', hours: 3.0),
-      (name: 'Drink water', hours: 1.0),
-      (name: 'Rest', hours: 12.0),
-    ]);
-    for (final rubbish in ['', 'no idea', '] [', '[not json]']) {
-      gemini.answer = rubbish;
-      expect(await chat.suggestTasks(), isEmpty, reason: rubbish);
-    }
   });
 
   testWidgets('reads replies aloud in their own language, and stops',

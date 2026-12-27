@@ -109,15 +109,14 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
-  /// The user's record and tasks as they are now, for the AI. Read from this
+  /// The user's record as it is now, for the AI. Read from this
   /// phone, which has the latest changes even before the server does.
   Future<String> _data() async {
     final email = _auth.email;
     if (email == null) return '{}';
     try {
       final record = await _users.cached(email) ?? await _users.load(email);
-      final tasks = await _users.tasks(email).first;
-      return jsonEncode(healthForAi(record ?? {}, tasks, DateTime.now()));
+      return jsonEncode(healthForAi(record ?? {}, DateTime.now()));
     } catch (e) {
       debugPrint('Could not read the health data for the AI: $e');
       return '{}';
@@ -128,38 +127,6 @@ class ChatCubit extends Cubit<ChatState> {
   /// fails never falls back to Gemini: the user chose who sees their health
   /// answers.
   AiClient get _ai => _openAi.isOn ? _openAi : _gemini;
-
-  /// Small tasks that fit this person. Empty if the AI couldn't say.
-  Future<List<Recommendation>> suggestTasks() async {
-    final session = _session;
-    try {
-      final answer = await _ai.ask(
-          const [ChatMessage('Suggest my three tasks.', fromUser: true)],
-          instructions: taskRules(await _data()));
-      // Someone else may have signed in meanwhile.
-      if (session != _session) return [];
-      // Models often wrap the JSON in a ```json ... ``` fence or surrounding
-      // prose, so take only the array.
-      final start = answer.indexOf('[');
-      final end = answer.lastIndexOf(']');
-      if (start == -1 || end < start) return [];
-      return [
-        for (final item in jsonDecode(answer.substring(start, end + 1)) as List)
-          if (item case {'taskName': final String name}
-              when name.trim().isNotEmpty && name.length <= 60)
-            (
-              name: name.trim(),
-              hours: switch (item['taskLength']) {
-                final num hours => hours.clamp(1, 12).toDouble(),
-                _ => 1.0,
-              },
-            ),
-      ].take(3).toList();
-    } catch (e) {
-      debugPrint('No task suggestions: $e');
-      return [];
-    }
-  }
 
   Future<void> startListening() async {
     final available = await _speechToText.initialize(

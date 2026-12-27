@@ -82,7 +82,7 @@ class ScoreView extends StatelessWidget {
               for (final p in score.parts) _Part(p),
               const Text(
                 'Based on the American Heart Association\'s Life\'s Essential 8, '
-                'using your own answers. Tasks never change this score. This is '
+                'using your own answers. Your garden never changes it. This is '
                 'not a diagnosis.',
                 style: TextStyle(fontSize: 14, height: 1.5, color: Bloom.muted),
               ),

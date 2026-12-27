@@ -272,7 +272,7 @@ class _HealthQuestionnaireState extends State<HealthQuestionnaire> {
                             color: Bloom.error, fontWeight: FontWeight.w600))
                     : Text(
                         "${widget.usesOpenAi ? 'OpenAI' : "Google's Gemini AI"} reads these answers to write your "
-                        'tasks and chat replies.',
+                        'chat replies.',
                         textAlign: TextAlign.center,
                         style:
                             const TextStyle(fontSize: 14, color: Bloom.muted)),

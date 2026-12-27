@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:embelia/features/tasks/add_task_sheet.dart';
 import 'package:embelia/core/bloom.dart';
 
-/// Hosts the three tabs. The bar stays put while the pages slide, and each
+/// Hosts the tabs. The bar stays put while the pages slide, and each
 /// tab keeps its scroll position and state.
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.shell});
@@ -19,7 +18,6 @@ class AppShell extends StatelessWidget {
           index: shell.currentIndex,
           onSelect: (i) =>
               shell.goBranch(i, initialLocation: i == shell.currentIndex),
-          onAdd: () => showAddTaskSheet(context),
         ),
       );
 }
@@ -99,18 +97,14 @@ class _TabPagesState extends State<TabPages>
 }
 
 class BloomNavBar extends StatelessWidget {
-  const BloomNavBar(
-      {super.key,
-      required this.index,
-      required this.onSelect,
-      required this.onAdd});
+  const BloomNavBar({super.key, required this.index, required this.onSelect});
 
   final int index;
   final ValueChanged<int> onSelect;
-  final VoidCallback onAdd;
 
   static const _items = [
     ('Home', Icons.home_outlined, Icons.home_rounded),
+    ('Garden', Icons.local_florist_outlined, Icons.local_florist_rounded),
     ('Chat', Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded),
     ('Help', Icons.help_outline_rounded, Icons.help_rounded),
   ];
@@ -188,27 +182,7 @@ class BloomNavBar extends StatelessWidget {
                         ),
                       ),
                     ),
-                  AnimatedSize(
-                    duration: duration,
-                    curve: Curves.easeOutCubic,
-                    child: index == 0
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: 4, right: 9),
-                            child: PressScale(
-                              child: IconButton(
-                                tooltip: 'Add task',
-                                onPressed: onAdd,
-                                icon: const Icon(Icons.add_rounded, size: 28),
-                                style: IconButton.styleFrom(
-                                  fixedSize: const Size(54, 54),
-                                  backgroundColor: Bloom.coral,
-                                  foregroundColor: Bloom.ink,
-                                ),
-                              ),
-                            ),
-                          )
-                        : const SizedBox(width: 10, height: 54),
-                  ),
+                  const SizedBox(width: 10),
                 ]),
               ),
             ),

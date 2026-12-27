@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:embelia/features/account/auth_service.dart';
 import 'package:embelia/features/assistant/chat_cubit.dart';
 import 'package:embelia/features/assistant/open_ai.dart';
+import 'package:embelia/features/post/flower_post.dart';
 import 'package:embelia/features/reminders/reminder_service.dart';
 import 'package:embelia/features/user/user_repository.dart';
 import 'package:embelia/core/logger.dart';
@@ -15,11 +16,13 @@ class AccountCubit extends Cubit<AccountState> {
   AccountCubit(
       {required AuthService auth,
       required UserRepository users,
+      required FlowerPost post,
       required ReminderService reminders,
       required OpenAi openAi,
       required ChatCubit chat})
       : _auth = auth,
         _users = users,
+        _post = post,
         _reminders = reminders,
         _openAi = openAi,
         _chat = chat,
@@ -27,6 +30,7 @@ class AccountCubit extends Cubit<AccountState> {
 
   final AuthService _auth;
   final UserRepository _users;
+  final FlowerPost _post;
   final ReminderService _reminders;
   final OpenAi _openAi;
   final ChatCubit _chat;
@@ -59,6 +63,7 @@ class AccountCubit extends Cubit<AccountState> {
       // Confirming first means a wrong password deletes nothing.
       if (!await _auth.confirmIdentity(password: password)) return null;
       // The records go first: without the account, the rules would refuse.
+      await _post.removeAll();
       await _users.deleteAll(_auth.email!);
       await _auth.deleteAccount();
     } on FirebaseAuthException catch (e) {

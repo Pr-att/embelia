@@ -1,6 +1,6 @@
 import 'package:embelia/features/health/check_ins.dart';
 import 'package:embelia/features/health/progress.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Made-up days up to today, with a week missing in the middle.
@@ -10,8 +10,7 @@ Map<String, dynamic> month([int days = 30]) {
   final scores = <String, num>{};
   for (var i = 0; i < days; i++) {
     if (i >= 12 && i < 19) continue;
-    final day =
-        ScoreEngine.localDateString(DateTime(now.year, now.month, now.day - i));
+    final day = dayKey(DateTime(now.year, now.month, now.day - i));
     checkIns[day] = CheckIns.toMap((
       sleep: 6 + (i * 7 % 5) / 2,
       minutes: i * 13 % 70,

@@ -4,14 +4,14 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'package:embelia/features/cases/cases.dart';
 import 'package:embelia/features/health/check_ins.dart';
 import 'package:embelia/core/logger.dart';
 import 'package:embelia/features/health/health_score.dart';
 import 'package:embelia/features/health/heart_score.dart';
 import 'package:embelia/features/health/progress.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:embelia/features/account/auth_service.dart';
-import 'package:embelia/features/user/user_record.dart';
 import 'package:embelia/features/user/user_repository.dart';
 
 part 'user_state.dart';
@@ -31,13 +31,9 @@ class UserCubit extends Cubit<UserState> {
   /// Always worked out from [answers], so it can't drift from them.
   HealthScore? get health => HealthScore.from(answers);
 
-  int prizeMoney = 0;
-  int xp = 0;
   int currentStreak = 0;
   int longestStreak = 0;
-  int lostStreak = 0;
   String? lastActiveDate;
-  _LastCompletion? _lastCompletion;
 
   Streak get _days => (
         current: currentStreak,
@@ -51,11 +47,6 @@ class UserCubit extends Cubit<UserState> {
     lastActiveDate = days.lastActive;
   }
 
-  /// Task doc ids with a completion in flight — blocks a double-tap from
-  /// double-awarding before the first commit lands (the status guard only
-  /// closes the window once the write is visible).
-  final Set<String> _completing = {};
-
   /// Whether the health profile is finished. Creates the record of a brand-new
   /// user on the way. One read, because the opening screen waits for it.
   Future<bool> hasProfile() async {
@@ -65,33 +56,6 @@ class UserCubit extends Cubit<UserState> {
     final ready = stored?['healthProfileCreated'] == true;
     await _auth.setProfileReady(ready);
     return ready;
-  }
-
-  /// Files unfinished tasks from earlier days as missed, then says whether the
-  /// user needs fresh Gemini tasks: they have a health profile and nothing
-  /// active. Without the filing, one ignored task would block new ones forever.
-  /// Call after [init].
-  Future<bool> needsTasks() async {
-    if (!profileCreated) return false;
-    final email = _email;
-    // The phone's own list may lack tasks another phone already added.
-    final tasks = await _users.serverTasks(email);
-    if (tasks == null) return false;
-    // Completed tasks are retained as history, so "no tasks" means no ACTIVE
-    // tasks. Counted here (a missing status reads as active, so legacy docs
-    // still count) — the per-user task collection is small.
-    final now = DateTime.now();
-    final missed = <String>[];
-    var active = 0;
-    for (final task in tasks) {
-      if (ScoreEngine.isMissed(task, now: now)) {
-        missed.add(task.id!);
-      } else if (task.status == TaskStatus.active) {
-        active++;
-      }
-    }
-    if (missed.isNotEmpty) await _users.markMissed(email, missed);
-    return active == 0;
   }
 
   /// Whether the health profile is finished, according to [answers].
@@ -130,33 +94,25 @@ class UserCubit extends Cubit<UserState> {
       if (_auth.email != email) return;
       if (stored != null) {
         _read(stored);
-        _migrate(email);
       } else {
         await _create();
       }
       emit(_loadedState());
+    } catch (_) {
+      // With the phone's copy on screen there is nothing to say.
+      if (_auth.email == email && state is UserLoading) emit(UserFailed());
+      rethrow;
     } finally {
       fresh.complete();
     }
     _recordScore();
   }
 
-  /// Gives users from before the current fields their starting values. Nothing
-  /// to write once they have them.
-  void _migrate(String email) {
-    final patch = UserRecord.migrationPatch(answers);
-    if (patch.isEmpty) return;
-    // Not awaited: offline it only finishes after reconnecting.
-    _users
-        .merge(email, patch)
-        .catchError((Object e) => logger.e('Migration failed: $e'));
-  }
-
   /// Keeps today's score for the progress chart, if it is new. Nothing waits
   /// for it: a missed day is only a gap in the chart.
   Future<void> _recordScore() async {
     final total = health?.total;
-    final day = ScoreEngine.localDateString(DateTime.now());
+    final day = dayKey(DateTime.now());
     final scores = answers[Track.scoresField] as Map? ?? {};
     if (total == null || scores[day] == total) return;
     answers = {
@@ -164,7 +120,7 @@ class UserCubit extends Cubit<UserState> {
       Track.scoresField: {...scores, day: total},
     };
     try {
-      await _users.updateEntry(_email, Track.scoresField, day, total);
+      await _users.updateEntry(_email, [Track.scoresField, day], total);
     } catch (e) {
       logger.e('Recording the score failed: $e');
     }
@@ -172,10 +128,8 @@ class UserCubit extends Cubit<UserState> {
 
   void _clear() {
     answers = {};
-    prizeMoney = xp = 0;
-    currentStreak = longestStreak = lostStreak = 0;
+    currentStreak = longestStreak = 0;
     lastActiveDate = null;
-    _lastCompletion = null;
     _owner = null;
   }
 
@@ -183,36 +137,27 @@ class UserCubit extends Cubit<UserState> {
     _clear();
     final email = _email;
     _owner = email;
-    final record = UserRecord(
-      email: email,
-      healthScore: 0,
-      streak: 0,
-      prizeMoney: 0,
-      name: _auth.name,
-      totalTask: 0,
-      healthProfileCreated: false,
-    );
-    await _users.create(email, record.toMap());
+    await _users.create(email, {
+      'email': email,
+      'name': _auth.name,
+      'currentStreak': 0,
+      'longestStreak': 0,
+      'healthProfileCreated': false,
+    });
   }
 
   void _read(Map<String, dynamic> map) {
-    // Normalize via the schema: clamps healthScore to 0-100, floors
-    // coins/xp/streaks at 0, and derives the new gamification fields from the
-    // legacy values for pre-migration docs.
-    final s = UserRecord.fromMap(map);
     _owner = _auth.email;
     answers = map;
-    prizeMoney = s.prizeMoney;
-    xp = s.xp;
-    final (stored, active) =
-        CheckIns.from(map).streak(s.currentStreak, s.lastActiveDate);
+    int days(String field) =>
+        switch (map[field]) { final num n => n.toInt(), _ => 0 };
+    final (stored, active) = CheckIns.from(map)
+        .streak(days('currentStreak'), map['lastActiveDate'] as String?);
     // A streak that lapsed while the app was closed ends now, not at the next
-    // completed task.
-    currentStreak = ScoreEngine.streakAfterGap(
-        current: stored, lastActiveDate: active, now: DateTime.now());
-    lostStreak = ScoreEngine.savableStreak(
-        stored: stored, lastActiveDate: active, now: DateTime.now());
-    longestStreak = max(s.longestStreak, stored);
+    // check-in.
+    currentStreak =
+        StreakMath.stillAt(current: stored, last: active, now: DateTime.now());
+    longestStreak = max(days('longestStreak'), stored);
     lastActiveDate = active;
   }
 
@@ -235,39 +180,6 @@ class UserCubit extends Cubit<UserState> {
     answers = {...answers, HeartScore.field: readings};
   }
 
-  /// Spends coins to pick a lost streak up where it ended.
-  Future<void> saveStreak() async {
-    await _fresh;
-    if (lostStreak == 0 || prizeMoney < ScoreEngine.streakCost) return;
-    final lost = lostStreak;
-    lostStreak = 0; // A second tap must not pay twice.
-    // Anything done today already started a new streak of 1.
-    final days = lost + currentStreak;
-    final now = DateTime.now();
-    final active = currentStreak > 0
-        ? lastActiveDate!
-        : ScoreEngine.localDateString(
-            DateTime(now.year, now.month, now.day - 1));
-    // Counts at once: offline, the write only finishes after reconnecting, and
-    // a check-in before that must build on the saved streak.
-    final before = _days;
-    prizeMoney -= ScoreEngine.streakCost;
-    _days =
-        (current: days, longest: max(longestStreak, days), lastActive: active);
-    // An Undo from before this would bring back the old totals.
-    _lastCompletion = null;
-    emit(_loadedState());
-    try {
-      await _users.saveStreak(_email, _days, cost: ScoreEngine.streakCost);
-    } catch (e) {
-      logger.e('saveStreak failed: $e');
-      lostStreak = lost;
-      prizeMoney += ScoreEngine.streakCost;
-      _days = before;
-      emit(_loadedState());
-    }
-  }
-
   /// Adds what the phone's health app knows about the days before today.
   Future<void> fillCheckIns(Map<String, CheckIn> measured) async {
     await _fresh;
@@ -286,13 +198,13 @@ class UserCubit extends Cubit<UserState> {
     _recordScore();
   }
 
-  /// Stores today's check-in, replacing an earlier one from today. It counts
-  /// towards the streak like a task does. Shows it first: offline, Firestore
-  /// only finishes the write once it reconnects. Of the sleep and activity, the
+  /// Stores today's check-in, replacing an earlier one from today, and counts it
+  /// towards the streak. Shows it first: offline, Firestore only finishes the
+  /// write once it reconnects. Of the sleep and activity, the
   /// assistant may only see what was [typed] in.
   Future<void> saveCheckIn(CheckIn checkIn, {CheckIn? typed}) async {
     final now = DateTime.now();
-    final day = ScoreEngine.localDateString(now);
+    final day = dayKey(now);
     final email = _email;
     final saved = {
       ...CheckIns.toMap(checkIn),
@@ -309,19 +221,17 @@ class UserCubit extends Cubit<UserState> {
     show(saved);
     // The answers don't build on older totals, so they are stored right away.
     // Only the streak has to wait for the server's copy.
-    final stored = _users.updateEntry(email, CheckIns.field, day, saved)
+    final stored = _users.updateEntry(email, [CheckIns.field, day], saved)
       ..ignore();
     await _fresh;
     final before = _days;
-    final current = ScoreEngine.updateStreak(
-        current: currentStreak, lastActiveDate: lastActiveDate, now: now);
+    final current = StreakMath.after(
+        current: currentStreak, last: lastActiveDate, now: now);
     _days = (
       current: current,
       longest: max(longestStreak, current),
       lastActive: day
     );
-    // An Undo from before this would bring back the old streak.
-    _lastCompletion = null;
     show(saved);
     try {
       await Future.wait([stored, _users.saveStreak(email, _days)]);
@@ -334,168 +244,58 @@ class UserCubit extends Cubit<UserState> {
     _recordScore();
   }
 
-  /// Adds a task for the signed-in user. [dueAt] defaults to [hours] from now.
-  Future<void> addTask(String name, double hours, {int? dueAt}) async {
-    if (name.isEmpty) {
-      logger.e('Task Name is Empty');
-      return;
-    }
-    emit(UserLoading());
+  /// Opens [mystery], or closes the open case when null. Its clues are kept.
+  Future<void> openCase(Mystery? mystery) => _change(
+      {Cases.openField: mystery?.name},
+      (email) => _users.update(email, {Cases.openField: mystery?.name}));
+
+  /// Clears the clues of the open case.
+  Future<void> restartCase() async {
+    final name = Cases.from(answers).open?.mystery.name;
+    if (name == null) return;
+    await _change({
+      Cases.field: {...?answers[Cases.field] as Map?, name: {}}
+    }, (email) => _users.updateEntry(email, [Cases.field, name], {}));
+  }
+
+  /// Stores today's clue in the open case.
+  Future<void> addClue(bool yes) async {
+    final file = Cases.from(answers).open;
+    if (file == null) return;
+    final name = file.mystery.name;
+    final day = dayKey(DateTime.now());
+    await _change({
+      Cases.field: {
+        ...?answers[Cases.field] as Map?,
+        name: {...file.clues, day: yes},
+      }
+    }, (email) => _users.updateEntry(email, [Cases.field, name, day], yes));
+  }
+
+  /// Shows the changed [fields] at once, and takes them back if [save] fails.
+  Future<void> _change(Map<String, dynamic> fields,
+      Future<void> Function(String email) save) async {
+    final before = {for (final key in fields.keys) key: answers[key]};
     final email = _email;
-    // Auto-id docs (not the name as id): no '/'-in-doc-id problem, duplicate
-    // names are fine, and completion history is kept.
-    final record = TaskRecord.create(
-      taskName: name,
-      taskTotalTime: hours,
-      now: DateTime.now().millisecondsSinceEpoch,
-      dueAt: dueAt,
-    );
-    try {
-      await _users.addTask(
-          email, {...record.toMap(), 'email': email, 'name': _auth.name});
-    } catch (e) {
-      // The batch is atomic, so nothing was written or counted.
-      logger.e('addTask failed: $e');
-    }
-    // Leaves the spinner either way.
-    if (_owner == email) emit(_loadedState());
-  }
-
-  /// Complete a task: mark it `completed` (NEVER delete — completion history is
-  /// kept), award xp + coins and advance the day-based streak via
-  /// [ScoreEngine]. [docId] is the Firestore id, which resolves both new auto-id
-  /// docs and legacy taskName-id docs.
-  Future<void> completeTask(String docId) async {
-    // Re-entrancy guard: a rapid double-tap must not double-award. The read and
-    // the commit are separate round-trips, so the status check alone can't catch
-    // a duplicate still in flight.
-    if (!_completing.add(docId)) return;
-    try {
-      await _fresh;
-      // Null when they signed out while this waited.
-      final email = _auth.email;
-      if (email == null || _owner != email) return;
-      final task = await _users.task(email, docId);
-      // Only an active task can be completed, so a stale doc never awards twice.
-      if (task == null || task.status != TaskStatus.active) return;
-      await _award(email, docId, task);
-    } finally {
-      _completing.remove(docId);
-    }
-  }
-
-  Future<void> _award(String email, String docId, TaskRecord task) async {
-    // What an Undo restores.
-    final before = (xp: xp, coins: prizeMoney, days: _days);
-    emit(UserLoading());
-
-    final now = DateTime.now();
-    final outcome = ScoreEngine.completion(
-      now: now,
-      dueAtMs: task.dueAt,
-      currentXp: xp,
-      currentStreak: currentStreak,
-      longestStreak: longestStreak,
-      lastActiveDate: lastActiveDate,
-    );
-    final days = (
-      current: outcome.newStreak,
-      longest: outcome.newLongestStreak,
-      lastActive: outcome.lastActiveDate
-    );
-
-    try {
-      await _users.completeTask(
-        email,
-        docId,
-        completedAt: now.millisecondsSinceEpoch,
-        onTime: outcome.onTime,
-        dueAt: task.dueAt,
-        xpAward: outcome.xpAward,
-        coinsAward: outcome.coinsAward,
-        streak: days,
-      );
-    } catch (e) {
-      logger.e('completeTask failed: $e');
-      // Nothing was written, so the totals are unchanged. Leave the spinner.
+    void show(Map<String, dynamic> values) {
+      answers = {...answers, ...values};
       emit(_loadedState());
-      return;
     }
 
-    xp = outcome.newXp;
-    prizeMoney += outcome.coinsAward;
-    _days = days;
-    _lastCompletion = (
-      docId: docId,
-      xpAward: outcome.xpAward,
-      coinsAward: outcome.coinsAward,
-      xp: before.xp,
-      coins: before.coins,
-      days: before.days,
-    );
-
-    emit(_loadedState(
-      justCompleted: true,
-      leveledUpTo: outcome.leveledUp ? outcome.newLevel : null,
-    ));
-  }
-
-  /// Reverse the most recent completion (the Undo snackbar action): flip the
-  /// task back to active and restore the exact pre-completion user totals. A
-  /// no-op once the snapshot is consumed or another completion has replaced it.
-  Future<void> undoCompleteTask() async {
-    final last = _lastCompletion;
-    if (last == null) return;
-    _lastCompletion = null;
-
-    emit(UserLoading());
+    show(fields);
     try {
-      await _users.undoCompletion(
-        _email,
-        last.docId,
-        xpAward: last.xpAward,
-        coinsAward: last.coinsAward,
-        streak: last.days,
-      );
+      await save(email);
     } catch (e) {
-      logger.e('undoCompleteTask failed: $e');
-      emit(_loadedState());
-      return;
+      logger.e('Saving ${fields.keys} failed: $e');
+      if (_owner == email) show(before);
     }
-
-    xp = last.xp;
-    prizeMoney = last.coins;
-    _days = last.days;
-    emit(_loadedState());
   }
 
-  /// The current in-memory snapshot as a Loaded state. Centralizes the emit so
-  /// the success and error paths can't drift. [justCompleted]/[leveledUpTo] are
-  /// transient signals for the home-screen listeners (Undo / level-up).
-  UserLoaded _loadedState({
-    bool justCompleted = false,
-    int? leveledUpTo,
-  }) =>
-      UserLoaded(
+  UserLoaded _loadedState() => UserLoaded(
         health: health,
         checkIns: CheckIns.from(answers),
         streak: currentStreak,
         longestStreak: longestStreak,
-        lostStreak: prizeMoney >= ScoreEngine.streakCost ? lostStreak : 0,
-        prizeMoney: prizeMoney,
-        xp: xp,
-        justCompleted: justCompleted,
-        leveledUpTo: leveledUpTo,
+        cases: Cases.from(answers),
       );
 }
-
-/// The awards of the last completion and the totals from before it, so it can
-/// be reversed by [UserCubit.undoCompleteTask].
-typedef _LastCompletion = ({
-  String docId,
-  int xpAward,
-  int coinsAward,
-  int xp,
-  int coins,
-  Streak days,
-});

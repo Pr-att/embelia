@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:embelia/features/health/check_ins.dart';
 import 'package:embelia/features/health/health_score.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'health_score_test.dart' show healthy;
@@ -11,10 +11,8 @@ import 'health_score_test.dart' show healthy;
 Map<String, dynamic> checkIns(DateTime now, List<(num, int, int)> days) => {
       CheckIns.field: {
         for (final (i, (sleep, minutes, mood)) in days.indexed)
-          ScoreEngine.localDateString(
-                  DateTime(now.year, now.month, now.day - i)):
-              CheckIns.toMap(
-                  (sleep: sleep.toDouble(), minutes: minutes, mood: mood)),
+          dayKey(DateTime(now.year, now.month, now.day - i)): CheckIns.toMap(
+              (sleep: sleep.toDouble(), minutes: minutes, mood: mood)),
       }
     };
 

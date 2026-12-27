@@ -9,12 +9,18 @@ import 'package:embelia/features/help/help_cubit.dart';
 import 'package:embelia/features/assistant/open_ai_sheet.dart';
 import 'package:embelia/features/account/delete_account_sheet.dart';
 import 'package:embelia/features/home/home_view.dart';
+import 'package:embelia/features/cases/case_card.dart';
+import 'package:embelia/features/cases/cases.dart';
+import 'package:embelia/features/garden/garden.dart';
+import 'package:embelia/features/garden/garden_view.dart';
+import 'package:embelia/features/garden/guest_book.dart';
+import 'package:embelia/features/post/flower_post.dart';
+import 'package:embelia/features/post/post_sheets.dart';
 import 'package:embelia/features/health/progress_sheet.dart';
 import 'package:embelia/features/health/readings_sheet.dart';
 import 'package:embelia/features/health/score_sheet.dart';
 import 'package:embelia/features/account/settings_sheet.dart';
 import 'package:embelia/features/user/questionnaire_screen.dart';
-import 'package:embelia/features/tasks/add_task_sheet.dart';
 import 'package:embelia/app/app_shell.dart';
 import 'package:embelia/core/bloom.dart';
 import 'package:embelia/features/health/check_ins.dart';
@@ -22,7 +28,7 @@ import 'package:embelia/features/help/faq_search.dart';
 import 'package:embelia/features/health/health_score.dart';
 import 'package:embelia/features/health/heart_score.dart';
 import 'package:embelia/features/reminders/reminder_service.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -34,77 +40,106 @@ import 'health_score_test.dart' show healthy;
 import 'heart_score_test.dart' show person;
 import 'progress_test.dart' show month;
 
-final _now = DateTime.now().millisecondsSinceEpoch;
-const _hour = 3600000;
+final _data =
+    UserLoaded(health: HealthScore.from(healthy), streak: 6, longestStreak: 9);
 
-TaskRecord _task(String id, String name, double left,
-        {TaskStatus status = TaskStatus.active, bool? onTime}) =>
-    TaskRecord(
-        id: id,
-        taskName: name,
-        taskTotalTime: 4,
-        createdAt: _now - 4 * _hour,
-        dueAt: _now + (left * _hour).round(),
-        status: status,
-        completedAt: status == TaskStatus.completed ? _now : null,
-        onTime: onTime);
-
-final _tasks = [
-  _task('a', 'Walk for 20 minutes', 0.6),
-  _task('b', 'Drink 2 litres of water', 5.2),
-  _task('c', 'Ten slow breaths', 1.4),
-  _task('d', 'Stretch before bed', 3,
-      status: TaskStatus.completed, onTime: true),
-  _task('e', 'Cook dinner at home', -1,
-      status: TaskStatus.completed, onTime: false),
-  _task('f', 'Call a friend', -30, status: TaskStatus.missed),
-];
-
-final _data = UserLoaded(
-    health: HealthScore.from(healthy),
-    streak: 6,
-    longestStreak: 9,
-    prizeMoney: 240,
-    xp: 860);
-
-UserLoaded _checkedIn(int days) => UserLoaded(
+UserLoaded _checkedIn(int days, {Cases cases = const Cases({})}) => UserLoaded(
     health: HealthScore.from(healthy),
     checkIns: CheckIns.from(checkIns(DateTime.now(), [
-      for (var i = 0; i < days; i++) (i.isEven ? 8 : 5, 30, i.isEven ? 5 : 2)
+      for (var i = 0; i < days; i++)
+        (i.isEven ? 8 : 5, 30, i.isEven ? 5 : 1 + i % 4)
     ])),
     streak: 6,
     longestStreak: 9,
-    prizeMoney: 240,
-    xp: 860);
+    cases: cases);
 
-final _oldProfile = UserLoaded(
-    health: null, streak: 6, longestStreak: 9, prizeMoney: 240, xp: 860);
+final _oldProfile = UserLoaded(health: null, streak: 6, longestStreak: 9);
+
+Garden _garden(int days) =>
+    Garden(_checkedIn(days).checkIns, owner: 'a@example.com');
+
+String _ago(int days) {
+  final now = DateTime.now();
+  return dayKey(DateTime(now.year, now.month, now.day - days));
+}
+
+/// A case with clues from [from] to [to] days ago.
+Cases _case(int from, int to) {
+  final file = CaseFile(
+      Mystery.coffee, {for (var i = from; i <= to; i++) _ago(i): i.isOdd});
+  return Cases({Mystery.coffee: file}, open: file);
+}
 
 Widget home(
         {UserLoaded? data,
-        List<TaskRecord>? tasks,
         bool failed = false,
-        Future<void> Function(String)? onComplete,
+        bool guestWaiting = false,
         CheckIn? measured,
+        ValueChanged<bool>? onClue,
+        VoidCallback? onRestartCase,
         Future<void> Function(CheckIn, {required CheckIn typed})? onCheckIn}) =>
     HomeView(
         name: 'Alex',
         data: data,
-        tasks: tasks,
-        recommended: const [(name: 'Meditate for ten minutes', hours: 1.0)],
+        garden:
+            data == null ? null : Garden(data.checkIns, owner: 'a@example.com'),
+        guests: 7,
+        guestWaiting: guestWaiting,
         failed: failed,
         onRetry: () {},
-        onComplete: onComplete ?? (_) async {},
-        onAddRecommended: (_) async {},
-        onAddTask: () {},
+        onGarden: () {},
         onProfile: () {},
         onScore: () {},
         onCheckIn: onCheckIn ?? (_, {required typed}) async {},
         measured: measured,
         onConnectHealth: measured == null ? () {} : null,
-        onSaveStreak: () {},
         onProgress: () {},
-        onRemind: () {});
+        onRemind: () {},
+        onClue: onClue ?? (_) {},
+        onCase: (_) {},
+        onRestartCase: onRestartCase ?? () {});
+
+final _friends = [
+  Friend(
+      code: 'ABCDEFGH2345',
+      name: 'Maa',
+      flower: (kind: 4, note: 'Drink some water', day: DateTime.now())),
+  Friend(
+      code: 'BBCDEFGH2345',
+      name: 'Alexandra Konstantinopoulou-Venkataraman',
+      flower: (kind: 0, note: 'Good morning', day: DateTime(2026, 3, 5))),
+  const Friend(code: 'CBCDEFGH2345', name: 'Riya'),
+  const Friend(code: 'DBCDEFGH2345'),
+];
+
+Widget garden(int? days,
+        {int hour = 8,
+        bool greeted = false,
+        VoidCallback? onGreet,
+        List<Friend>? friends = const [],
+        bool failed = false,
+        bool postFailed = false}) =>
+    GardenView(
+        failed: failed,
+        garden: days == null ? null : _garden(days),
+        now: DateTime.now().copyWith(hour: hour),
+        greeted: greeted,
+        onGreet: onGreet ?? () {},
+        onCheckIn: () {},
+        onRemind: () {},
+        friends: friends,
+        postFailed: postFailed,
+        onSend: (_) {},
+        onAddFriend: () {});
+
+Widget friendsForm(
+        {Future<String?> Function(String)? onJoin,
+        Future<void> Function(Friend)? onRemove}) =>
+    sheet(FriendsForm(
+        friends: _friends,
+        onInvite: () async => 'ABCDEFGH2345',
+        onJoin: onJoin ?? (_) async => null,
+        onRemove: onRemove ?? (_) async {}));
 
 Widget signIn({void Function(String, String)? onSignIn, String? error}) =>
     SignInView(
@@ -140,8 +175,7 @@ const _talk = [
 Widget inShell(int index, Widget child) => Scaffold(
     extendBody: true,
     body: child,
-    bottomNavigationBar:
-        BloomNavBar(index: index, onSelect: (_) {}, onAdd: () {}));
+    bottomNavigationBar: BloomNavBar(index: index, onSelect: (_) {}));
 
 const _measured = (sleep: 7.2, minutes: 34, mood: null);
 
@@ -170,23 +204,29 @@ final screens = <String, Widget Function()>{
       onSignIn: (_, __) {},
       onSignUp: (_, __, ___) {},
       onGoogle: () {}),
-  'home': () => inShell(0, home(data: _data, tasks: _tasks)),
-  'home_first_check_in': () =>
-      inShell(0, home(data: _checkedIn(1), tasks: _tasks)),
-  'home_week': () => inShell(0, home(data: _checkedIn(20), tasks: _tasks)),
-  'home_measured': () => inShell(
-      0,
-      home(
-          data: UserLoaded(
-              health: HealthScore.from(healthy),
-              lostStreak: 6,
-              streak: 0,
-              longestStreak: 9,
-              prizeMoney: 240,
-              xp: 860),
-          tasks: _tasks,
-          measured: _measured)),
-  'home_no_score': () => inShell(0, home(data: _oldProfile, tasks: _tasks)),
+  'home': () => inShell(0, home(data: _data)),
+  'home_first_check_in': () => inShell(0, home(data: _checkedIn(1))),
+  'home_week': () => inShell(0, home(data: _checkedIn(20, cases: _case(1, 9)))),
+  'home_clue_saved': () => inShell(
+      0, home(data: _checkedIn(20, cases: _case(0, 9)), guestWaiting: true)),
+  'home_case_closed': () =>
+      inShell(0, home(data: _checkedIn(30, cases: _case(1, 21)))),
+  'home_measured': () => inShell(0, home(data: _data, measured: _measured)),
+  'home_no_score': () => inShell(0, home(data: _oldProfile)),
+  'cases': () => sheet(MysteryList(
+      cases: _case(1, 21), checkIns: _checkedIn(30).checkIns, onOpen: (_) {})),
+  'garden_loading': () => inShell(1, garden(null, friends: null)),
+  'garden_failed': () => inShell(1, garden(null, failed: true)),
+  'garden_bud': () => inShell(1, garden(0)),
+  'garden_open': () => inShell(1, garden(30)),
+  'garden_guest': () => inShell(1, garden(30, hour: 20, friends: _friends)),
+  'garden_greeted': () =>
+      inShell(1, garden(1, hour: 20, greeted: true, postFailed: true)),
+  'guest_book': () => sheet(GuestBook(met: Guest.values.take(7).toSet())),
+  'guest_book_empty': () => sheet(const GuestBook(met: {})),
+  'send_flower': () =>
+      sheet(SendFlowerForm(friend: _friends[1], onSend: (_, __) {})),
+  'friends': friendsForm,
   'score': () => score({
         ...person,
         'Avg. Hours of Sleep': '5.5',
@@ -203,15 +243,13 @@ final screens = <String, Widget Function()>{
       sheet(ReadingsForm(initial: const {}, onSave: (_) async {})),
   'home_loading': () => inShell(0, home()),
   'home_failed': () => inShell(0, home(failed: true)),
-  'home_empty': () => inShell(0, home(data: _data, tasks: const [])),
-  'chat_empty': () => inShell(1, chat(const [], ChatIdle())),
-  'chat': () => inShell(1, chat(_talk, ChatLoading())),
+  'chat_empty': () => inShell(2, chat(const [], ChatIdle())),
+  'chat': () => inShell(2, chat(_talk, ChatLoading())),
   'chat_error': () =>
-      inShell(1, chat(_talk, ChatFailed("I couldn't reply just now."))),
-  'chat_listening': () => inShell(1, chat(const [], ChatListening('I feel'))),
-  'help': () => inShell(2, const HelpScreen()),
+      inShell(2, chat(_talk, ChatFailed("I couldn't reply just now."))),
+  'chat_listening': () => inShell(2, chat(const [], ChatListening('I feel'))),
+  'help': () => inShell(3, const HelpScreen()),
   'questions': () => HealthQuestionnaire(onFinish: (_) async {}),
-  'add_task': () => sheet(AddTaskForm(onAdd: (_, __, ___) {})),
   'settings': () => sheet(SettingsView(
       name: 'Alex',
       email: 'alex@example.com',
@@ -290,25 +328,92 @@ void main() {
     });
   }
 
-  testWidgets('ticking a task saves it once and restores it if saving fails',
-      (tester) async {
-    phone(tester, const Size(390, 1200));
-    final saved = <String>[];
+  testWidgets("today's clue is asked after the check-in", (tester) async {
+    phone(tester, const Size(390, 1400));
+    final clues = <bool>[];
+    await tester.pumpWidget(app(inShell(
+        0, home(data: _checkedIn(20, cases: _case(1, 9)), onClue: clues.add))));
+    await settle(tester);
+    expect(find.text('9 of 21'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Yes'));
+    expect(clues, [true]);
+
+    await tester.pumpWidget(app(inShell(0, home(data: _data))));
+    await settle(tester);
+    expect(find.text('Be your own detective'), findsOneWidget);
+  });
+
+  testWidgets('starting a closed case over asks twice', (tester) async {
+    phone(tester, const Size(390, 1500));
+    var restarts = 0;
     await tester.pumpWidget(app(inShell(
         0,
         home(
-            data: _data,
-            tasks: _tasks,
-            onComplete: (id) async => saved.add(id)))));
+            data: _checkedIn(30, cases: _case(1, 21)),
+            onRestartCase: () => restarts++))));
     await settle(tester);
-    final tick = find.bySemanticsLabel('Complete Walk for 20 minutes');
-    await tester.tap(tick);
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(tick);
+    await tester.tap(find.text('Start over'));
     await settle(tester);
-    expect(saved, ['a']);
-    // The list still holds the task, as it would after a failed write.
-    expect(tester.getSize(find.byType(TaskRow).first).height, greaterThan(60));
+    expect(restarts, 0);
+    await tester.tap(find.text('Clear these answers?'));
+    expect(restarts, 1);
+  });
+
+  testWidgets('the guest book scrolls with the largest text', (tester) async {
+    phone(tester, const Size(375, 667));
+    await tester
+        .pumpWidget(app(sheet(GuestBook(met: Guest.values.toSet())), text: 3));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a code can be cancelled', (tester) async {
+    phone(tester, const Size(390, 1600));
+    final removed = <String>[];
+    await tester.pumpWidget(
+        app(friendsForm(onRemove: (f) async => removed.add(f.code))));
+    await settle(tester);
+    await tester.tap(find.text('Cancel this code'));
+    await settle(tester);
+    expect(removed, ['DBCDEFGH2345']);
+    expect(find.text('Get a code'), findsOneWidget);
+  });
+
+  testWidgets('a guest is a surprise until it is said hello to',
+      (tester) async {
+    phone(tester, const Size(390, 1400));
+    var greeted = 0;
+    final guest = _garden(30).guestOn(_ago(0));
+    await tester.pumpWidget(
+        app(inShell(1, garden(30, hour: 20, onGreet: () => greeted++))));
+    await settle(tester);
+    expect(find.text(guest.fact), findsNothing);
+    await tester.tap(find.text('Say hello'));
+    expect(greeted, 1);
+    await tester
+        .pumpWidget(app(inShell(1, garden(30, hour: 20, greeted: true))));
+    await settle(tester);
+    expect(find.text(guest.fact), findsOneWidget);
+  });
+
+  testWidgets('a wrong code says so, and removing asks twice', (tester) async {
+    phone(tester, const Size(390, 1600));
+    final removed = <String?>[];
+    await tester.pumpWidget(app(friendsForm(
+        onJoin: (_) async => 'No such code.',
+        onRemove: (f) async => removed.add(f.name))));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.tap(find.text('Add them'));
+    await settle(tester);
+    expect(find.text('No such code.'), findsOneWidget);
+    await tester.tap(find.text('Remove').last);
+    await settle(tester);
+    expect(removed, isEmpty);
+    await tester.tap(find.text('Remove for both?'));
+    await settle(tester);
+    expect(removed, ['Riya']);
+    expect(find.text('Riya'), findsNothing);
   });
 
   testWidgets('a check-in takes three taps and says when saving fails',
@@ -319,7 +424,6 @@ void main() {
         0,
         home(
             data: _data,
-            tasks: _tasks,
             onCheckIn: (c, {required typed}) async {
               saved.add(c);
               throw 'offline';
@@ -342,7 +446,6 @@ void main() {
         0,
         home(
             data: _data,
-            tasks: _tasks,
             measured: _measured,
             onCheckIn: (c, {required typed}) async => saved.add((c, typed))))));
     await open();
@@ -427,23 +530,6 @@ void main() {
     expect(find.textContaining('Mostly'), findsOneWidget);
   });
 
-  testWidgets('rows keep their state when a task above them goes away', (
-    tester,
-  ) async {
-    phone(tester, const Size(390, 1200));
-    State row(String name) => tester.state(
-          find.ancestor(of: find.text(name), matching: find.byType(TaskRow)),
-        );
-    await tester.pumpWidget(app(inShell(0, home(data: _data, tasks: _tasks))));
-    await settle(tester);
-    final before = row('Drink 2 litres of water');
-    await tester.pumpWidget(
-      app(inShell(0, home(data: _data, tasks: _tasks.skip(1).toList()))),
-    );
-    await tester.pump();
-    expect(row('Drink 2 litres of water'), same(before));
-  });
-
   testWidgets('each tab is its own page and keeps its state', (
     tester,
   ) async {
@@ -461,14 +547,15 @@ void main() {
           branches: [
             tab('/', const Center(child: TextField())),
             tab(
-              '/chat',
+              '/garden',
               Center(
                 child: TextButton(
                   onPressed: () => taps++,
-                  child: const Text('In chat'),
+                  child: const Text('In the garden'),
                 ),
               ),
             ),
+            tab('/chat', const Text('Nobody goes here')),
             tab('/help', const Text('In help')),
           ],
         ),
@@ -479,24 +566,23 @@ void main() {
       MaterialApp.router(theme: Bloom.theme, routerConfig: router),
     );
     await tester.enterText(find.byType(TextField), 'draft');
-    await tester.tap(find.text('Chat'));
+    await tester.tap(find.text('Garden'));
     await tester.pumpAndSettle();
     // The page left behind is gone, not just covered.
     expect(find.text('draft'), findsNothing);
-    await tester.tap(find.text('In chat'));
+    await tester.tap(find.text('In the garden'));
     expect(taps, 1);
-    expect(find.byTooltip('Add task'), findsNothing);
     await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
     expect(find.text('draft'), findsOneWidget);
-    expect(find.text('In chat'), findsNothing);
+    expect(find.text('In the garden'), findsNothing);
     // Skipping over the middle tab shows only the two pages involved.
     await tester.tap(find.text('Help'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('draft'), findsOneWidget);
     expect(find.text('In help'), findsOneWidget);
-    expect(find.text('In chat'), findsNothing);
+    expect(find.text('In the garden'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('draft'), findsNothing);
   });
@@ -573,7 +659,7 @@ void main() {
     phone(tester, const Size(390, 844));
     final sent = <String>[];
     await tester.pumpWidget(
-        app(inShell(1, chat(const [], ChatIdle(), onSend: sent.add))));
+        app(inShell(2, chat(const [], ChatIdle(), onSend: sent.add))));
     await settle(tester);
     await tester.tap(find.byTooltip('Send'));
     await tester.enterText(find.byType(TextField), '  hello  ');
@@ -647,14 +733,5 @@ void main() {
     // A finished profile opens home without asking the server.
     expect(
         await open(() => fail('should not check'), ready: true), Routes.home);
-  });
-
-  test('time left reads naturally', () {
-    final now = DateTime(2026);
-    String at(Duration d) => timeLeft(now.add(d).millisecondsSinceEpoch, now);
-    expect(at(const Duration(minutes: -1)), 'Overdue');
-    expect(at(const Duration(minutes: 36)), '36 min left');
-    expect(at(const Duration(hours: 5, minutes: 12)), '5 hr left');
-    expect(at(const Duration(days: 3)), '3 days left');
   });
 }

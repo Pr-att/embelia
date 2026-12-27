@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:embelia/core/local_storage.dart';
 import 'package:embelia/features/health/check_ins.dart';
 import 'package:embelia/core/logger.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 
 /// Sleep and active minutes from the phone's health app, when the user connects
 /// it. The other side is HealthReader, in ios/Runner/AppDelegate.swift and in
@@ -51,8 +51,7 @@ class PhoneHealth {
         for (var i = 0; i < 7; i++)
           if (await _day(DateTime(now.year, now.month, now.day - i))
               case final day?)
-            ScoreEngine.localDateString(
-                DateTime(now.year, now.month, now.day - i)): day
+            dayKey(DateTime(now.year, now.month, now.day - i)): day
       };
 
   Future<CheckIn?> _day(DateTime day) async {

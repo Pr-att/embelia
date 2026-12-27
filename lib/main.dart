@@ -17,6 +17,7 @@ import 'package:embelia/features/assistant/secrets.dart';
 import 'package:embelia/features/health/phone_health.dart';
 import 'package:embelia/features/help/faq_search.dart';
 import 'package:embelia/features/help/help_cubit.dart';
+import 'package:embelia/features/post/flower_post.dart';
 import 'package:embelia/features/reminders/reminder_service.dart';
 import 'package:embelia/features/user/user_cubit.dart';
 import 'package:embelia/features/user/user_repository.dart';
@@ -36,8 +37,10 @@ void main() async {
   runApp(
     MultiRepositoryProvider(
       providers: [
+        RepositoryProvider.value(value: storage),
         RepositoryProvider(create: (_) => AuthService(storage)),
         RepositoryProvider(create: (_) => UserRepository()),
+        RepositoryProvider(create: (c) => FlowerPost(c.read())),
         RepositoryProvider(create: (_) => PhoneHealth(storage)),
         RepositoryProvider(create: (_) => ReminderService(storage)),
         RepositoryProvider(create: (c) => OpenAi(storage, c.read())),
@@ -59,6 +62,7 @@ void main() async {
             create: (c) => AccountCubit(
                 auth: c.read(),
                 users: c.read(),
+                post: c.read(),
                 reminders: c.read(),
                 openAi: c.read(),
                 chat: c.read()),

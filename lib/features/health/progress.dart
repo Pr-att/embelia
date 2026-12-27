@@ -1,6 +1,6 @@
 import 'package:embelia/core/format.dart';
 import 'package:embelia/features/health/check_ins.dart';
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 
 /// Something that can be followed from day to day. [top] is where its chart
 /// ends, and [goal] a level worth reaching.
@@ -30,8 +30,7 @@ enum Track {
     final checkIns = CheckIns.from(answers);
     num? on(DateTime day) {
       if (this == score) {
-        final v =
-            scores is Map ? scores[ScoreEngine.localDateString(day)] : null;
+        final v = scores is Map ? scores[dayKey(day)] : null;
         return v is num ? v : null;
       }
       final c = checkIns.on(day);

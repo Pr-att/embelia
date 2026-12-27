@@ -2,6 +2,7 @@ import 'package:embelia/features/user/user_cubit.dart';
 import 'package:embelia/features/account/auth_service.dart';
 import 'package:embelia/features/account/sign_in_screen.dart';
 import 'package:embelia/features/assistant/chat_screen.dart';
+import 'package:embelia/features/garden/garden_screen.dart';
 import 'package:embelia/features/help/help_screen.dart';
 import 'package:embelia/features/home/home_screen.dart';
 import 'package:embelia/features/user/questionnaire_screen.dart';
@@ -31,6 +32,7 @@ final GoRouter router = GoRouter(
           TabPages(index: shell.currentIndex, children: children),
       branches: [
         _tab(Routes.home, const HomeScreen()),
+        _tab(Routes.garden, const GardenScreen()),
         _tab(Routes.chat, const ChatScreen()),
         // Preloaded so its questions are there when the page slides in.
         _tab(Routes.help, const HelpScreen(), preload: true),
@@ -99,6 +101,7 @@ class Routes {
   static const String signIn = '/';
   static const String home = '/homeScreen';
   static const String questionnaire = '/userHeathProfile';
+  static const String garden = '/garden';
   static const String help = '/kFAQ';
   static const String chat = '/chatBotScreen';
 }

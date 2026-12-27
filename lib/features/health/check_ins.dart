@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:embelia/features/tasks/score_engine.dart';
+import 'package:embelia/features/health/streak.dart';
 
 /// What moods 1 to 5 are called.
 const moodNames = ['Rough', 'Low', 'Okay', 'Good', 'Great'];
@@ -68,7 +68,7 @@ class CheckIns {
   /// the night may not be over.
   Map<String, CheckIn> missing(Map<String, CheckIn> measured, DateTime now) => {
         for (final MapEntry(key: day, value: m) in measured.entries)
-          if (day != ScoreEngine.localDateString(now))
+          if (day != dayKey(now))
             if ((
               sleep: byDay[day]?.sleep ?? m.sleep,
               minutes: byDay[day]?.minutes ?? m.minutes,
@@ -85,14 +85,14 @@ class CheckIns {
     for (final day in byDay.keys.toList()..sort()) {
       if (byDay[day]!.mood == null || active == null) continue;
       if (day.compareTo(active) <= 0) continue;
-      stored = ScoreEngine.updateStreak(
-          current: stored, lastActiveDate: active, now: DateTime.parse(day));
+      stored = StreakMath.after(
+          current: stored, last: active, now: DateTime.parse(day));
       active = day;
     }
     return (stored, active);
   }
 
-  CheckIn? on(DateTime day) => byDay[ScoreEngine.localDateString(day)];
+  CheckIn? on(DateTime day) => byDay[dayKey(day)];
 
   /// The last [count] days, oldest first, ending today.
   List<(DateTime, CheckIn?)> last(int count, DateTime now) => [
