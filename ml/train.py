@@ -13,7 +13,7 @@ Data: NHANES 2017 to March 2020, a public CDC survey that examined and tested
 real people in the US. It is downloaded on every run and never stored here.
 Height and weight are the self-reported ones, because that is what the app gets.
 
-Writes lib/utils/heart_model.dart, and test cases so the Dart code can be
+Writes lib/features/health/heart_model.dart, and test cases so the Dart code can be
 checked against this file.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -45,8 +45,8 @@ def load():
     a1c = d.LBXGH
     diabetes = (d.DIQ010 == 1) | (a1c >= 6.5)
 
-    # The published Life's Essential 8 points. lib/utils/heart_score.dart has
-    # the same bands.
+    # The published Life's Essential 8 points. The same bands are in
+    # lib/features/health/heart_score.dart.
     pressure = np.select(
         [(systolic >= 160) | (diastolic >= 100), (systolic >= 140) | (diastolic >= 90),
          (systolic >= 130) | (diastolic >= 80), systolic >= 120], [0, 25, 50, 75], 100)
@@ -127,7 +127,7 @@ def main():
     rows = "\n".join(
         f"  // {p}\n  [{', '.join(f'{c:.6f}' for c in [m.intercept_, *m.coef_])}],"
         for p, m in zip(PARTS, models))
-    with open("lib/utils/heart_model.dart", "w") as f:
+    with open("lib/features/health/heart_model.dart", "w") as f:
         f.write(f"""// Written by ml/train.py. Do not edit: change that file and run it again.
 //
 // Trained on {len(people)} US adults aged 20 to 79 (NHANES 2017 to March 2020).

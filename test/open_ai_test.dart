@@ -1,13 +1,40 @@
 import 'dart:convert';
 
-import 'package:embelia/geminiAI/open_ai.dart';
+import 'package:embelia/core/local_storage.dart';
+import 'package:embelia/features/account/auth_service.dart';
+import 'package:embelia/features/assistant/ai_client.dart';
+import 'package:embelia/features/assistant/open_ai.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-Future<String> ask(MockClientHandler reply) => OpenAi.ask(
-    const [(text: 'Hi', fromUser: true), (text: 'Hello', fromUser: false)],
-    instructions: 'Be kind', key: 'sk-test', client: MockClient(reply));
+class FakeAuth implements AuthService {
+  @override
+  String? email = 'me@example.com';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// An [OpenAi] on a pretend phone that talks to [reply] instead of OpenAI.
+Future<OpenAi> openAiWith(MockClientHandler reply, {AuthService? auth}) async {
+  SharedPreferences.setMockInitialValues({});
+  FlutterSecureStorage.setMockInitialValues({});
+  return OpenAi(
+      LocalStorage(await SharedPreferences.getInstance()), auth ?? FakeAuth(),
+      client: MockClient(reply));
+}
+
+Future<String> ask(MockClientHandler reply) async {
+  final openAi = await openAiWith(reply);
+  await openAi.turnOn('sk-test');
+  return openAi.ask(const [
+    ChatMessage('Hi', fromUser: true),
+    ChatMessage('Hello', fromUser: false),
+  ], instructions: 'Be kind');
+}
 
 void main() {
   test('sends the chat without letting OpenAI keep it, and skips reasoning',
@@ -50,5 +77,24 @@ void main() {
         ask((_) async => http.Response('{}', 429)), says('credit'));
     await expectLater(ask((_) async => throw http.ClientException('offline')),
         says('connection'));
+  });
+
+  test('uses the key only for the person who added it', () async {
+    final auth = FakeAuth();
+    var requests = 0;
+    final openAi = await openAiWith((_) async {
+      requests++;
+      return http.Response('{}', 200);
+    }, auth: auth);
+    await openAi.turnOn('sk-mine');
+    expect(openAi.isOn, true);
+
+    for (final other in ['someone@example.com', null]) {
+      auth.email = other;
+      expect(openAi.isOn, false);
+      await expectLater(openAi.ask(const [ChatMessage('Hi', fromUser: true)]),
+          throwsA(isA<OpenAiException>()));
+    }
+    expect(requests, 0);
   });
 }

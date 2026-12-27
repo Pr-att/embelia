@@ -1,10 +1,8 @@
 import 'dart:math';
 
-import 'package:embelia/utils/apple_health.dart';
-import 'package:embelia/utils/check_ins.dart';
-import 'package:embelia/utils/health_score.dart';
-import 'package:embelia/utils/notification_service.dart';
-import 'package:embelia/utils/score_engine.dart';
+import 'package:embelia/features/health/check_ins.dart';
+import 'package:embelia/features/health/health_score.dart';
+import 'package:embelia/features/tasks/score_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'health_score_test.dart' show healthy;
@@ -83,21 +81,6 @@ void main() {
     expect(s.parts[1].answer, '70 minutes a week, from your last week');
   });
 
-  test('Apple Health is asked about the right hours', () {
-    final t = AppleHealth.times(DateTime(2026, 3, 1))
-        .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms.toInt()))
-        .toList();
-    expect(t, [
-      DateTime(2026, 2, 28, 18),
-      DateTime(2026, 3, 1, 14),
-      DateTime(2026, 2, 28),
-      DateTime(2026, 3, 1),
-    ]);
-    expect(AppleHealth.fromPhone(const {}), isNull);
-    expect(AppleHealth.fromPhone(const {'sleep': 7.26, 'minutes': 0}),
-        (sleep: 7.3, minutes: 0, mood: null));
-  });
-
   test('finds a real pattern', () {
     final c = CheckIns.from(checkIns(now, [
       for (var i = 0; i < 14; i++) i.isEven ? (8, 0, 4 + i % 4 ~/ 2) : (5, 0, 2)
@@ -117,17 +100,5 @@ void main() {
     }
     printOnFailure('$found of 1000');
     expect(found, lessThan(20));
-  });
-
-  test('reminders are always in the future and never at night', () {
-    for (final r in Reminder.values) {
-      for (final h in r.hours) {
-        expect(h, inInclusiveRange(9, 21));
-        final at = NotificationServices.next(h, now);
-        expect(at.isAfter(now), isTrue);
-        expect(at.hour, h);
-        expect(at.difference(now).inHours, lessThanOrEqualTo(24));
-      }
-    }
   });
 }

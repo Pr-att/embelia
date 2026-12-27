@@ -1,6 +1,6 @@
-import 'package:embelia/utils/check_ins.dart';
-import 'package:embelia/utils/progress.dart';
-import 'package:embelia/utils/score_engine.dart';
+import 'package:embelia/features/health/check_ins.dart';
+import 'package:embelia/features/health/progress.dart';
+import 'package:embelia/features/tasks/score_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Made-up days up to today, with a week missing in the middle.

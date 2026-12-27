@@ -1,4 +1,4 @@
-import 'package:embelia/utils/heart_score.dart';
+import 'package:embelia/features/health/heart_score.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'health_score_test.dart' show healthy;

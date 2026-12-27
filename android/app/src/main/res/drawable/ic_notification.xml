@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A daisy. Android draws notification icons in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,9a3,3 0,1 1,0 6a3,3 0,1 1,0 -6z M12,1a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z M12,16a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z M5.5,4.75a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z M18.5,4.75a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z M5.5,12.25a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z M18.5,12.25a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z" />
+</vector>

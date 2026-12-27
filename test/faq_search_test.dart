@@ -1,4 +1,4 @@
-import 'package:embelia/utils/faq_search.dart';
+import 'package:embelia/features/help/faq_search.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

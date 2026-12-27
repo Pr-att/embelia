@@ -83,11 +83,5 @@
 	<string>Embelia uses the microphone so you can talk to the AI health assistant by voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Embelia converts your speech to text so the assistant can understand your questions.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Embelia needs access to your photos so you can set a profile picture.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Embelia uses the camera so you can take a profile picture.</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Embelia uses Face ID to securely unlock the app.</string>
 </dict>
 </plist>
